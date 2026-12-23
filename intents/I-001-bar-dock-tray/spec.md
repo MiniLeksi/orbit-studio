@@ -28,6 +28,14 @@ The prototype answers the first three:
 3. Does hiding the dock make windows flicker? Fallback: R-7 as default.
 4. Explorer may undo centering and color when apps open or Explorer restarts; both must be reapplied without flicker.
 
+## Prototype findings (2026-12-23)
+- The dock and tray pill both appear as separate rounded shapes on the real taskbar.
+- All seven runs restored the taskbar; auto-hide was back to its original state afterwards.
+- CPU was 0.67-1.22% of one core with 15 ms polling. The real app should react to window events instead.
+- Without blur, text from the window behind shows through the dock and is distracting.
+- Stretching the dock next to maximized windows (the first version of R-7) makes its shape look inconsistent.
+- Not yet confirmed: corner smoothness, tray clicks, flicker.
+
 ## Decisions
 - Rust, single executable: light, and the toolchain is already installed.
 - Tray icons stay in the real tray: Windows has no official way to read other apps' tray icons.
