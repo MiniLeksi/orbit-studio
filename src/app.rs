@@ -17,7 +17,7 @@ use crate::dock_hover::DockHover;
 use crate::icon_meter::IconMeter;
 use crate::layout::{self, Layout};
 use crate::make_room::MakeRoom;
-use crate::media;
+use crate::media::{self, Media, Playing};
 use crate::menu::{self, CardCommand, Command, State};
 use crate::opacity_slider;
 use crate::parts::Part;
@@ -78,6 +78,8 @@ struct App {
     top_bar: TopBar,
     make_room: MakeRoom,
     widgets: Widgets,
+    /// Runs only while something shows the music.
+    media: Option<Media>,
     tray_icon: TrayIcon,
     state_file: PathBuf,
     settings_file: PathBuf,
@@ -120,6 +122,7 @@ impl App {
             top_bar: TopBar::create(window)?,
             make_room: MakeRoom::default(),
             widgets: Widgets::new(window),
+            media: None,
             settings,
             settings_file,
             dock: DockState::Shown,
@@ -260,12 +263,37 @@ impl App {
         area
     }
 
+    fn follow_media(&mut self) {
+        let cover_side = self.widgets.cover_side();
+        if cover_side.is_none() && !self.settings.parts.shows(Part::Music) {
+            self.media = None;
+            return;
+        }
+        let media = self
+            .media
+            .get_or_insert_with(|| Media::start(MAIN_WINDOW.get()));
+        media.set_cover_side(cover_side);
+    }
+
+    fn playing(&self) -> Playing {
+        self.media.as_ref().map(Media::playing).unwrap_or_default()
+    }
+
+    fn press(&self, button: Option<media::Button>) {
+        if let (Some(media), Some(button)) = (&self.media, button) {
+            media.press(button);
+        }
+    }
+
     fn show_widgets(&mut self) {
         let area = self.free_area();
-        self.widgets.show(self.settings.look, area);
+        self.follow_media();
+        let playing = self.playing();
+        self.widgets.show(self.settings.look, playing, area);
     }
 
     fn show_top_bar(&mut self) {
+        self.follow_media();
         let parts = self.settings.parts;
         if !parts.shows(Part::TopBar) {
             self.top_bar.release();
@@ -273,7 +301,8 @@ impl App {
             self.top_bar.hide();
         } else {
             // A failed paint is retried with the next change, or by the safety timer.
-            _ = self.top_bar.show(self.settings.look, parts);
+            let song = self.playing().song;
+            _ = self.top_bar.show(self.settings.look, parts, song);
         }
     }
 
@@ -531,6 +560,7 @@ fn open_menu(window: HWND) {
     with_app(|app| {
         settings = Some(app.settings.clone());
         state.is_picking = app.widgets.is_picking();
+        state.has_music_card = app.widgets.has_music();
     });
     let Some(mut settings) = settings else { return };
     // The menu and the dialog keep handling messages, so the app must not be borrowed here.
@@ -561,6 +591,14 @@ fn open_menu(window: HWND) {
                     w!("Windows didn't accept the startup setting. Try again."),
                 );
             }
+            return;
+        }
+        Command::ToggleMusicCard => {
+            with_app(|app| {
+                let area = app.free_area();
+                app.widgets.toggle_music(area);
+                app.show_widgets();
+            });
             return;
         }
         Command::AddNote => {
@@ -633,13 +671,17 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             with_app(App::screen_changed);
         }
         media::MESSAGE => {
-            with_app(App::show_top_bar);
+            with_app(|app| {
+                app.show_top_bar();
+                app.show_widgets();
+            });
         }
         surface::MOUSE => {
             // The low half of LPARAM is the horizontal position, which can be negative.
             let x = i32::from(l.0 as i16);
             with_app(|app| {
-                app.top_bar.mouse(w.0 as u32, x);
+                let pressed = app.top_bar.mouse(w.0 as u32, x);
+                app.press(pressed);
                 app.show_top_bar();
             });
         }
@@ -648,7 +690,8 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             Some(message) => {
                 with_app(|app| {
                     let area = app.free_area();
-                    app.widgets.handle(message, area);
+                    let pressed = app.widgets.handle(message, area);
+                    app.press(pressed);
                 });
             }
             None => {}

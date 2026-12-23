@@ -128,6 +128,12 @@ impl Surface {
         }
     }
 
+    /// Those that show something, from front to back.
+    pub fn windows(&self) -> impl Iterator<Item = HWND> {
+        let blur = self.is_blurred.then_some(self.blur);
+        [self.paint].into_iter().chain(blur)
+    }
+
     pub fn is_shown(&self) -> bool {
         self.is_shown
     }

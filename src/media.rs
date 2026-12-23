@@ -1,6 +1,7 @@
 //! What is playing, from every app that reports its music to Windows. Asking an app can take a
 //! while, so all of it happens on its own thread.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -11,10 +12,14 @@ use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSessionManager as Manager,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
 };
+use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
-use windows::core::Result;
+use windows::core::{Error, Result};
+
+use crate::canvas::Canvas;
+use crate::picture;
 
 /// Sent to the owner window when `song` has something new.
 pub const MESSAGE: u32 = WM_APP + 7;
@@ -24,6 +29,25 @@ const RETRY_AFTER: Duration = Duration::from_secs(5);
 /// So it is read again shortly after each change, and now and then in between.
 const SETTLED_AFTER: Duration = Duration::from_millis(300);
 const RECHECK_AFTER: Duration = Duration::from_secs(5);
+
+/// Covers are far smaller. A larger one is left out, to stay light.
+const LARGEST_COVER: u64 = 8 * 1024 * 1024;
+
+pub struct Cover {
+    /// Differs when the picture or its size does.
+    pub id: u64,
+    /// At least as large as the square asked for.
+    pub picture: Canvas,
+}
+
+/// What is playing now.
+#[derive(Clone, Default)]
+pub struct Playing {
+    /// `None` while no app has a song.
+    pub song: Option<Song>,
+    /// Only while covers are asked for.
+    pub cover: Option<Arc<Cover>>,
+}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Song {
@@ -61,6 +85,16 @@ pub enum Button {
 
 impl Button {
     pub const ALL: [Self; 3] = [Self::Previous, Self::PlayPause, Self::Next];
+
+    /// In Windows' own font for symbols.
+    pub fn symbol(self, is_playing: bool) -> &'static str {
+        match self {
+            Self::Previous => "\u{E892}",
+            Self::PlayPause if is_playing => "\u{E769}",
+            Self::PlayPause => "\u{E768}",
+            Self::Next => "\u{E893}",
+        }
+    }
 }
 
 enum Signal {
@@ -69,33 +103,47 @@ enum Signal {
     /// Another song, or play and pause.
     Song,
     Press(Button),
+    /// How large covers have to be, or `None` for no covers.
+    CoverSide(Option<i32>),
     Stop,
 }
 
 pub struct Media {
     signals: Sender<Signal>,
-    song: Arc<Mutex<Option<Song>>>,
+    playing: Arc<Mutex<Playing>>,
+    cover_side: Option<i32>,
 }
 
 impl Media {
     pub fn start(owner: HWND) -> Self {
         let (signals, waiting) = channel();
-        let song = Arc::new(Mutex::new(None));
+        let playing = Arc::new(Mutex::new(Playing::default()));
         let listener = Listener {
             signals: signals.clone(),
-            song: song.clone(),
+            playing: playing.clone(),
             owner: owner.0 as isize,
         };
         std::thread::spawn(move || listener.run(&waiting));
-        Self { signals, song }
+        Self {
+            signals,
+            playing,
+            cover_side: None,
+        }
     }
 
-    /// `None` while no app has a song.
-    pub fn song(&self) -> Option<Song> {
-        self.song
+    pub fn playing(&self) -> Playing {
+        self.playing
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// Asks for covers that fill a square of `side` pixels, or for none.
+    pub fn set_cover_side(&mut self, side: Option<i32>) {
+        if self.cover_side != side {
+            self.cover_side = side;
+            _ = self.signals.send(Signal::CoverSide(side));
+        }
     }
 
     pub fn press(&self, button: Button) {
@@ -113,7 +161,7 @@ impl Drop for Media {
 
 struct Listener {
     signals: Sender<Signal>,
-    song: Arc<Mutex<Option<Song>>>,
+    playing: Arc<Mutex<Playing>>,
     /// The window handle as a number, because `HWND` can't cross threads.
     owner: isize,
 }
@@ -121,18 +169,19 @@ struct Listener {
 impl Listener {
     fn run(&self, waiting: &Receiver<Signal>) {
         unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let mut side = None;
         loop {
             // An error means the service isn't there, or restarted; then start over.
-            if self.listen(waiting).is_ok() {
+            if self.listen(waiting, &mut side).is_ok() {
                 return;
             }
-            self.publish(None);
+            self.publish(None, None);
             std::thread::sleep(RETRY_AFTER);
         }
     }
 
     /// Returns without an error only when told to stop.
-    fn listen(&self, waiting: &Receiver<Signal>) -> Result<()> {
+    fn listen(&self, waiting: &Receiver<Signal>, side: &mut Option<i32>) -> Result<()> {
         let manager = Manager::RequestAsync()?.join()?;
         let signals = self.signals.clone();
         manager.SessionsChanged(&TypedEventHandler::new(move |_, _| {
@@ -147,24 +196,40 @@ impl Listener {
 
         let mut sessions = self.watch_sessions(&manager)?;
         let mut patience = SETTLED_AFTER;
+        // Unlike the song, the cover is only read again after a change: it can be large.
+        let mut is_cover_due = true;
+        let mut cover: Option<Arc<Cover>> = None;
         loop {
             let current = choose(&manager, &sessions);
             // An app that closes mid-question has no song; its Sessions signal follows.
-            self.publish(current.as_ref().and_then(|s| read_song(s).ok().flatten()));
+            let read = current.as_ref().and_then(|s| read_song(s).ok().flatten());
+            let (song, thumbnail) = read.unzip();
+            self.publish(song, cover.clone());
+            if is_cover_due {
+                let known = cover.take();
+                cover = side
+                    .zip(thumbnail.flatten())
+                    .and_then(|(side, thumbnail)| read_cover(&thumbnail, side, known).ok());
+                self.publish_cover(cover.clone());
+            }
 
             let first = match waiting.recv_timeout(patience) {
                 Ok(first) => first,
                 Err(RecvTimeoutError::Timeout) => {
+                    // Some apps bring the cover a moment after the song.
+                    is_cover_due = patience == SETTLED_AFTER;
                     patience = RECHECK_AFTER;
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             };
             patience = SETTLED_AFTER;
+            is_cover_due = true;
             for signal in std::iter::once(first).chain(waiting.try_iter()) {
                 match signal {
                     Signal::Sessions => sessions = self.watch_sessions(&manager)?,
                     Signal::Song => {}
+                    Signal::CoverSide(wanted) => *side = wanted,
                     Signal::Stop => return Ok(()),
                     Signal::Press(button) => {
                         if let Some(session) = &current {
@@ -184,14 +249,27 @@ impl Listener {
             .collect())
     }
 
-    fn publish(&self, song: Option<Song>) {
-        let mut shared = self.song.lock().unwrap_or_else(PoisonError::into_inner);
-        if *shared != song {
-            *shared = song;
-            let owner = Some(HWND(self.owner as *mut _));
-            // If this is lost, the bar's regular update shows the song a little later.
-            unsafe { _ = PostMessageW(owner, MESSAGE, WPARAM(0), LPARAM(0)) };
+    fn publish(&self, song: Option<Song>, cover: Option<Arc<Cover>>) {
+        let mut shared = self.playing.lock().unwrap_or_else(PoisonError::into_inner);
+        if shared.song != song {
+            *shared = Playing { song, cover };
+            self.announce();
         }
+    }
+
+    fn publish_cover(&self, cover: Option<Arc<Cover>>) {
+        let mut shared = self.playing.lock().unwrap_or_else(PoisonError::into_inner);
+        let id = |cover: &Option<Arc<Cover>>| cover.as_ref().map(|c| c.id);
+        if id(&shared.cover) != id(&cover) {
+            shared.cover = cover;
+            self.announce();
+        }
+    }
+
+    fn announce(&self) {
+        let owner = Some(HWND(self.owner as *mut _));
+        // If this is lost, the regular update shows the change a little later.
+        unsafe { _ = PostMessageW(owner, MESSAGE, WPARAM(0), LPARAM(0)) };
     }
 }
 
@@ -256,7 +334,8 @@ fn is_playing(session: &Session) -> bool {
     status(session) == Ok(Status::Playing)
 }
 
-fn read_song(session: &Session) -> Result<Option<Song>> {
+/// The song, and where its cover can be read.
+fn read_song(session: &Session) -> Result<Option<(Song, Option<IRandomAccessStreamReference>)>> {
     let status = status(session)?;
     if !matches!(status, Status::Playing | Status::Paused | Status::Changing) {
         return Ok(None);
@@ -264,13 +343,44 @@ fn read_song(session: &Session) -> Result<Option<Song>> {
     let controls = session.GetPlaybackInfo()?.Controls()?;
     let properties = session.TryGetMediaPropertiesAsync()?.join()?;
     let title = properties.Title()?.to_string_lossy().trim().to_owned();
-    Ok((!title.is_empty()).then_some(Song {
+    if title.is_empty() {
+        return Ok(None);
+    }
+    let song = Song {
         title,
         artist: properties.Artist()?.to_string_lossy().trim().to_owned(),
         is_playing: status == Status::Playing,
         can_go_back: controls.IsPreviousEnabled()?,
         can_skip: controls.IsNextEnabled()?,
-    }))
+    };
+    Ok(Some((song, properties.Thumbnail().ok())))
+}
+
+/// Gives `known` back if it is still the right one.
+fn read_cover(
+    from: &IRandomAccessStreamReference,
+    side: i32,
+    known: Option<Arc<Cover>>,
+) -> Result<Arc<Cover>> {
+    let stream = from.OpenReadAsync()?.join()?;
+    let size = stream.Size()?;
+    if !(1..=LARGEST_COVER).contains(&size) {
+        return Err(Error::from(ERROR_INVALID_DATA));
+    }
+    let reader = DataReader::CreateDataReader(&stream)?;
+    let loaded = reader.LoadAsync(size as u32)?.join()?;
+    let mut bytes = vec![0; loaded as usize];
+    reader.ReadBytes(&mut bytes)?;
+    let mut hasher = DefaultHasher::new();
+    (side, &bytes).hash(&mut hasher);
+    let id = hasher.finish();
+    match known.filter(|known| known.id == id) {
+        Some(known) => Ok(known),
+        None => {
+            let picture = picture::read_square(&bytes, side)?;
+            Ok(Arc::new(Cover { id, picture }))
+        }
+    }
 }
 
 fn press(session: &Session, button: Button) -> Result<bool> {

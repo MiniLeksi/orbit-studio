@@ -29,6 +29,29 @@ pub fn fit((width, height): (i32, i32), longest: i32) -> (i32, i32) {
     (scaled(width), scaled(height))
 }
 
+/// The size with the same proportions that just covers a square. Endlessly long pictures are
+/// squeezed, because most of them would be cut off anyway.
+fn cover((width, height): (i32, i32), side: i32) -> (i32, i32) {
+    let short = i64::from(width.min(height));
+    let scaled = |v: i32| (i64::from(v) * i64::from(side) / short).min(i64::from(side) * 4) as i32;
+    (scaled(width).max(side), scaled(height).max(side))
+}
+
+/// Reads a picture from memory, just large enough to cover a square.
+pub fn read_square(bytes: &[u8], side: i32) -> Result<Canvas> {
+    unsafe {
+        let factory = factory()?;
+        let stream = factory.CreateStream()?;
+        stream.InitializeFromMemory(bytes)?;
+        let decoder = factory.CreateDecoderFromStream(
+            &stream,
+            std::ptr::null(),
+            WICDecodeMetadataCacheOnDemand,
+        )?;
+        decode(&factory, &decoder, |own| cover(own, side))
+    }
+}
+
 /// Reads the first image of a file, in the size that `size` makes of its own size.
 pub fn read(path: &Path, size: impl Fn((i32, i32)) -> (i32, i32)) -> Result<Canvas> {
     unsafe {
@@ -228,6 +251,22 @@ mod tests {
         assert_eq!(fit((10, 10), 400), (400, 400));
         assert_eq!(fit((30_000, 1), 400), (400, 1));
         assert_eq!(fit((1, 30_000), 160), (1, 160));
+    }
+
+    #[test]
+    fn a_cover_fills_its_square_whatever_the_shape() {
+        assert_eq!(cover((300, 300), 95), (95, 95));
+        assert_eq!(cover((1920, 1080), 90), (160, 90));
+        assert_eq!(cover((10, 20), 90), (90, 180));
+        assert_eq!(cover((30_000, 1), 90), (360, 90));
+        with_folder("cover", |folder| {
+            let file = folder.join("cover.png");
+            write(&sample(200, 100), &file).unwrap();
+            let picture = read_square(&fs::read(&file).unwrap(), 50).unwrap();
+            assert_eq!((picture.width, picture.height), (100, 50));
+            assert!(read_square(b"not a picture", 50).is_err());
+            assert!(read_square(b"", 50).is_err());
+        });
     }
 
     #[test]

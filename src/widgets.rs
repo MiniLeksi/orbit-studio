@@ -12,6 +12,8 @@ use crate::canvas::{Canvas, Font};
 use crate::card_window::{self, Event, Message, keep_above_desktop};
 use crate::layout::Pill;
 use crate::look::{Look, Style};
+use crate::media::{Button, Playing, Song};
+use crate::music_card;
 use crate::note::{self, Edit, Note};
 use crate::picture;
 use crate::recovery;
@@ -41,6 +43,9 @@ pub struct Widgets {
     /// The number of the card a picture is being chosen for. A new card isn't there yet.
     picking: Option<u32>,
     look: Look,
+    playing: Playing,
+    /// The button of the music card under the mouse.
+    hovered: Option<Button>,
     /// The list on disk is older than the cards; tried again with every `show`.
     is_unsaved: bool,
     /// Cards whose files go once the list no longer names them.
@@ -64,6 +69,8 @@ impl Widgets {
             drag: None,
             picking: None,
             look: Look::default(),
+            playing: Playing::default(),
+            hovered: None,
             is_unsaved: false,
             removed: vec![],
         }
@@ -71,20 +78,34 @@ impl Widgets {
 
     /// Brings every card up to date; without cards it does nothing. `area` is the free part of
     /// the screen.
-    pub fn show(&mut self, look: Look, area: RECT) {
+    pub fn show(&mut self, look: Look, playing: Playing, area: RECT) {
         self.look = look;
+        self.playing = playing;
+        self.refresh(area);
+    }
+
+    fn view(&self) -> View {
+        View {
+            look: self.look,
+            playing: self.playing.clone(),
+            hovered: self.hovered,
+        }
+    }
+
+    fn refresh(&mut self, area: RECT) {
         self.load();
         if self.is_unsaved {
             self.save_list();
         }
         let dragged = self.drag.as_ref().map(|d| d.card);
+        let view = self.view();
         let cards = self.cards.as_deref_mut().unwrap_or_default();
         if cards.is_empty() {
             return;
         }
         for card in &mut *cards {
             // A failed paint is tried again with the next change, or by the safety timer.
-            _ = card.draw(look, &self.store);
+            _ = card.draw(&view, &self.store);
             if dragged != Some(card.surface.paint) {
                 let wanted = POINT {
                     x: card.card.x,
@@ -147,14 +168,14 @@ impl Widgets {
             y: 0,
         };
         let mut new = CardWindow::create(self.owner, card, &self.store)?;
-        new.draw(self.look, &self.store)?;
+        new.draw(&self.view(), &self.store)?;
         let cards = self.cards.get_or_insert_default();
         let taken: Vec<RECT> = cards.iter().map(CardWindow::rect).collect();
         let place = free_place(&taken, new.size, area, GAP * new.dpi() / 96);
         (new.card.x, new.card.y) = (place.x, place.y);
         cards.push(new);
         self.is_unsaved = true;
-        self.show(self.look, area);
+        self.refresh(area);
         let last = self.cards.as_mut().and_then(|cards| cards.last_mut());
         last.ok_or_else(|| E_UNEXPECTED.into())
     }
@@ -168,6 +189,30 @@ impl Widgets {
             note.start_typing();
         }
         Ok(())
+    }
+
+    fn music(&self) -> Option<&CardWindow> {
+        let mut cards = self.cards.iter().flatten();
+        cards.find(|c| c.card.kind == Kind::Music)
+    }
+
+    pub fn has_music(&self) -> bool {
+        self.music().is_some()
+    }
+
+    /// How large the cover on the music card is, if there is one.
+    pub fn cover_side(&self) -> Option<i32> {
+        self.music().map(|c| music_card::cover_side(c.dpi()))
+    }
+
+    pub fn toggle_music(&mut self, area: RECT) {
+        self.load();
+        if let Some(window) = self.music().map(|c| c.surface.paint) {
+            self.remove(window);
+        } else if let Ok(id) = self.free_id() {
+            // Fails only if Windows refuses a window.
+            _ = self.add(id, Kind::Music, area);
+        }
     }
 
     pub fn is_picking(&self) -> bool {
@@ -250,24 +295,48 @@ impl Widgets {
         }
     }
 
-    pub fn handle(&mut self, message: Message, area: RECT) {
+    /// Returns a button of the music card that was clicked.
+    pub fn handle(&mut self, message: Message, area: RECT) -> Option<Button> {
+        let button = self.button_under(message);
         match message.event {
             Event::Down => self.start_drag(message.card),
-            Event::Move => self.move_drag(area),
-            Event::Up | Event::Leave => {
-                if self.drag.take().is_some_and(|d| d.is_moving) {
-                    self.save_list();
+            Event::Move if self.drag.is_some() => self.move_drag(area),
+            Event::Move => self.hover(button, area),
+            Event::Leave => self.hover(None, area),
+            Event::Up | Event::Cancel => {
+                let drag = self.drag.take()?;
+                if !drag.is_moving {
+                    return button.filter(|_| message.event == Event::Up);
                 }
+                self.save_list();
             }
             Event::Save => {
                 let store = &self.store;
                 let mut cards = self.cards.iter_mut().flatten();
                 if let Some(card) = cards.find(|c| c.surface.paint == message.card) {
                     card.save_note(store);
-                    _ = card.draw(self.look, store);
+                    self.refresh(area);
                 }
             }
             Event::Menu => {}
+        }
+        None
+    }
+
+    fn button_under(&mut self, mouse: Message) -> Option<Button> {
+        let card = self.find(mouse.card)?;
+        if card.card.kind != Kind::Music {
+            return None;
+        }
+        let button = music_card::button_at(mouse.x, mouse.y, card.dpi())?;
+        let song = self.playing.song.as_ref()?;
+        song.allows(button).then_some(button)
+    }
+
+    fn hover(&mut self, button: Option<Button>, area: RECT) {
+        if self.hovered != button {
+            self.hovered = button;
+            self.refresh(area);
         }
     }
 
@@ -324,13 +393,21 @@ fn mouse() -> POINT {
     at
 }
 
-/// Everything the painted card depends on.
-#[derive(Clone, Copy, PartialEq)]
+/// What the cards have in common.
+struct View {
+    look: Look,
+    playing: Playing,
+    hovered: Option<Button>,
+}
+
+/// Everything a painted card depends on.
+#[derive(Clone, PartialEq)]
 struct Drawn {
     dpi: i32,
     kind: Kind,
     look: Option<Look>,
     is_save_failing: bool,
+    music: Option<(Option<Song>, Option<u64>, Option<Button>)>,
 }
 
 enum Body {
@@ -339,7 +416,8 @@ enum Body {
         is_unreadable: bool,
         is_save_failing: bool,
     },
-    Picture,
+    /// Nothing but the painted card.
+    Plain,
 }
 
 struct CardWindow {
@@ -364,7 +442,7 @@ impl CardWindow {
                     is_save_failing: false,
                 }
             }
-            Kind::Picture(_) => Body::Picture,
+            Kind::Music | Kind::Picture(_) => Body::Plain,
         };
         Ok(Self {
             card,
@@ -384,12 +462,12 @@ impl CardWindow {
     fn inner(&self) -> Option<HWND> {
         match &self.body {
             Body::Note { note, .. } => Some(note.window),
-            Body::Picture => None,
+            Body::Plain => None,
         }
     }
 
     fn windows(&self) -> impl Iterator<Item = HWND> {
-        self.inner().into_iter().chain([self.surface.paint])
+        self.inner().into_iter().chain(self.surface.windows())
     }
 
     fn rect(&self) -> RECT {
@@ -412,7 +490,9 @@ impl CardWindow {
     }
 
     /// Redraws only when something visible changed.
-    fn draw(&mut self, look: Look, store: &Store) -> Result<()> {
+    fn draw(&mut self, view: &View, store: &Store) -> Result<()> {
+        let look = view.look;
+        let playing = &view.playing;
         let is_save_failing = matches!(
             self.body,
             Body::Note {
@@ -425,11 +505,20 @@ impl CardWindow {
             kind: self.card.kind,
             look: (self.card.kind != Kind::Note).then_some(look),
             is_save_failing,
+            music: (self.card.kind == Kind::Music).then(|| {
+                let cover = playing.cover.as_ref().map(|c| c.id);
+                (playing.song.clone(), cover, view.hovered)
+            }),
         };
-        if self.drawn == Some(wanted) {
+        if self.drawn.as_ref() == Some(&wanted) {
             return Ok(());
         }
+        let radius = RADIUS * wanted.dpi / 96;
         let canvas = match self.card.kind {
+            Kind::Music => {
+                let (song, cover) = (playing.song.as_ref(), playing.cover.as_deref());
+                music_card::draw(song, cover, view.hovered, look, wanted.dpi, radius)?
+            }
             Kind::Note => draw_note(wanted.dpi, is_save_failing)?,
             Kind::Picture(size) => draw_picture(self.card.id, size, look, wanted.dpi, store)?,
         };
@@ -438,8 +527,16 @@ impl CardWindow {
             cy: canvas.height,
         };
         self.surface.draw(self.at, &canvas)?;
+        let before = self.drawn.as_ref();
+        let is_resized = before.map(|d| d.dpi) != Some(wanted.dpi);
+        let is_new_look = is_resized || before.map(|d| d.look) != Some(wanted.look);
+        if self.card.kind == Kind::Music && is_new_look {
+            let area = [whole(&canvas)];
+            self.surface
+                .set_blur(look.is_blurred(), self.size, &area, radius)?;
+        }
         if let Body::Note { note, .. } = &mut self.body
-            && self.drawn.map(|d| d.dpi) != Some(wanted.dpi)
+            && is_resized
         {
             let px = |v: i32| v * wanted.dpi / 96;
             let height = self.size.cy - px(STRIP) - px(MARGIN);

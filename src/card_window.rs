@@ -20,17 +20,20 @@ pub enum Event {
     Move,
     Up,
     Leave,
+    /// Something else took the mouse away in the middle of a drag; also comes after every `Up`.
+    Cancel,
     Menu,
     /// The text of a note is due to be saved.
     Save,
 }
 
 impl Event {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Down,
         Self::Move,
         Self::Up,
         Self::Leave,
+        Self::Cancel,
         Self::Menu,
         Self::Save,
     ];
@@ -110,8 +113,8 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
                 report(h, Event::Up, l);
                 _ = ReleaseCapture();
             }
-            // Also comes after every release, when it changes nothing any more.
-            WM_CAPTURECHANGED | WM_MOUSELEAVE => report(h, Event::Leave, LPARAM(0)),
+            WM_CAPTURECHANGED => report(h, Event::Cancel, LPARAM(0)),
+            WM_MOUSELEAVE => report(h, Event::Leave, LPARAM(0)),
             WM_RBUTTONUP => report(h, Event::Menu, l),
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_WINDOWPOSCHANGING => keep_order(l),

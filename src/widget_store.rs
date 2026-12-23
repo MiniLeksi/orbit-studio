@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
+    Music,
     Note,
     Picture(PictureSize),
 }
@@ -44,6 +45,7 @@ impl Card {
     fn write(&self) -> String {
         let Self { id, kind, x, y } = self;
         match kind {
+            Kind::Music => format!("music {id} {x} {y}\n"),
             Kind::Note => format!("note {id} {x} {y}\n"),
             Kind::Picture(size) => format!("picture {id} {x} {y} {}\n", size.name()),
         }
@@ -55,6 +57,7 @@ impl Card {
         let mut number = || words.next()?.parse::<i32>().ok();
         let (id, x, y) = (number()?, number()?, number()?);
         let kind = match kind {
+            "music" => Kind::Music,
             "note" => Kind::Note,
             "picture" => {
                 let name = words.next()?;
@@ -158,6 +161,7 @@ impl Store {
     /// Deletes what belongs to a card that is no longer in the list.
     pub fn delete_files(&self, card: Card) -> io::Result<()> {
         let file = match card.kind {
+            Kind::Music => return Ok(()),
             Kind::Note => self.note(card.id),
             Kind::Picture(_) => self.picture(card.id),
         };
@@ -219,6 +223,10 @@ mod tests {
         assert_eq!(store.load().unwrap(), []);
         assert!(!store.folder.exists(), "no cards, no folder");
         let mut cards = vec![note(1, 20, 30), note(7, -5, 4000)];
+        cards.push(Card {
+            kind: Kind::Music,
+            ..note(9, 1, 2)
+        });
         for (id, size) in (10..).zip(PictureSize::ALL) {
             let kind = Kind::Picture(size);
             cards.push(Card {

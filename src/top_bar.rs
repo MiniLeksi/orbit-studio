@@ -13,7 +13,7 @@ use crate::canvas::{Canvas, Font};
 use crate::clock::Clock;
 use crate::layout::Pill;
 use crate::look::Look;
-use crate::media::{Button, Media, Song};
+use crate::media::{Button, Song};
 use crate::parts::{Part, Parts};
 use crate::surface::Surface;
 use crate::system_load::{Load, LoadMeter};
@@ -51,8 +51,6 @@ pub struct TopBar {
     surface: Surface,
     active_app: ActiveApp,
     clock: Clock,
-    /// Runs only while the music is switched on.
-    media: Option<Media>,
     hovered: Option<Button>,
     /// Where the music was drawn last, to know what a click hits.
     music: Option<MusicSlots>,
@@ -71,7 +69,6 @@ impl TopBar {
             surface: Surface::create(w!("Orbit Studio top bar"), Some(owner))?,
             active_app: ActiveApp::new(),
             clock: Clock::new(),
-            media: None,
             hovered: None,
             music: None,
             load_meter: LoadMeter::new(),
@@ -152,17 +149,14 @@ impl TopBar {
         self.surface.hide();
     }
 
-    /// Reacts to the mouse; `x` counts from the left end of the bar.
-    pub fn mouse(&mut self, message: u32, x: i32) {
+    /// Reacts to the mouse; `x` counts from the left end of the bar. Returns a button that was
+    /// clicked.
+    pub fn mouse(&mut self, message: u32, x: i32) -> Option<Button> {
         let hit = self.music.and_then(|music| music.button_at(x));
         let song = self.drawn.as_ref().and_then(|d| d.song.as_ref());
         let usable = hit.filter(|b| song.is_some_and(|s| s.allows(*b)));
         self.hovered = usable.filter(|_| message != WM_MOUSELEAVE);
-        if message == WM_LBUTTONUP
-            && let (Some(button), Some(media)) = (usable, &self.media)
-        {
-            media.press(button);
-        }
+        usable.filter(|_| message == WM_LBUTTONUP)
     }
 
     /// Needs a steady rhythm: over a very short time the processor looks either idle or full.
@@ -171,12 +165,7 @@ impl TopBar {
     }
 
     /// Redraws only when something visible changed.
-    pub fn show(&mut self, look: Look, parts: Parts) -> Result<()> {
-        if !parts.shows(Part::Music) {
-            self.media = None;
-        } else if self.media.is_none() {
-            self.media = Some(Media::start(self.owner));
-        }
+    pub fn show(&mut self, look: Look, parts: Parts, song: Option<Song>) -> Result<()> {
         let percent = |part: Part, value: fn(&Load) -> u8| {
             let text = |load| format!("{} {}%", part.label(), value(load));
             let measured = self.load.as_ref().map(text);
@@ -189,7 +178,7 @@ impl TopBar {
         let app_name = parts.shows(Part::AppName);
         let content = Content {
             app: app_name.then(|| self.active_app.name().to_owned()),
-            song: self.media.as_ref().and_then(Media::song),
+            song: song.filter(|_| parts.shows(Part::Music)),
             hovered: self.hovered,
             cpu,
             memory,
@@ -302,12 +291,7 @@ fn draw_buttons(
             };
             canvas.highlight(&area, px(5), color, 20);
         }
-        let symbol = match button {
-            Button::Previous => "\u{E892}",
-            Button::PlayPause if song.is_playing => "\u{E769}",
-            Button::PlayPause => "\u{E768}",
-            Button::Next => "\u{E893}",
-        };
+        let symbol = button.symbol(song.is_playing);
         let shade = if song.allows(button) {
             color
         } else {

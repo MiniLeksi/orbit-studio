@@ -22,6 +22,7 @@ pub enum Command {
     TogglePart(Part),
     SetWhenMaximized(WhenMaximized),
     SetStartWithWindows(bool),
+    ToggleMusicCard,
     AddNote,
     AddPicture,
     Exit,
@@ -33,6 +34,7 @@ pub struct State {
     pub starts_with_windows: bool,
     /// The dialog for choosing a picture is open.
     pub is_picking: bool,
+    pub has_music_card: bool,
 }
 
 /// What the menu of a desktop card offers.
@@ -171,6 +173,8 @@ impl Builder<Command> {
         let parts = submenu(menu, "Show", true)?;
         self.parts(parts, settings)?;
         let widgets = submenu(menu, "Widgets", true)?;
+        let toggle = Command::ToggleMusicCard;
+        self.switch(widgets, "Music", toggle, state.has_music_card)?;
         self.item(widgets, "Add note", Command::AddNote)?;
         self.item(widgets, "Add picture...", Command::AddPicture)?;
         if state.is_picking {
@@ -277,6 +281,7 @@ pub fn show_card(owner: HWND, kind: Kind, is_picking: bool) -> Result<Option<Car
     let mut builder = Builder::new();
     let menu = unsafe { CreatePopupMenu()? };
     match kind {
+        Kind::Music => {}
         Kind::Note => note_items(&mut builder, menu)?,
         Kind::Picture(current) => {
             for size in PictureSize::ALL {
@@ -290,7 +295,9 @@ pub fn show_card(owner: HWND, kind: Kind, is_picking: bool) -> Result<Option<Car
             }
         }
     }
-    separator(menu)?;
+    if kind != Kind::Music {
+        separator(menu)?;
+    }
     builder.item(menu, "Remove", CardCommand::Remove)?;
     builder.ask(menu, owner)
 }

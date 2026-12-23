@@ -16,6 +16,7 @@ mod magnifier;
 mod make_room;
 mod media;
 mod menu;
+mod music_card;
 mod note;
 mod opacity_slider;
 mod overlay;
