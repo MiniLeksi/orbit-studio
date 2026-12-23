@@ -55,7 +55,7 @@ impl TopBar {
         Ok(Self {
             owner,
             surface: Surface::create(w!("Orbit Studio top bar"), false)?,
-            active_app: ActiveApp::default(),
+            active_app: ActiveApp::new(),
             clock: Clock::new(),
             load_meter: LoadMeter::new(),
             load: None,

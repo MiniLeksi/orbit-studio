@@ -110,6 +110,11 @@ impl Canvas {
     }
 }
 
+/// GDI snaps small letters to whole pixels, which spaces them unevenly. Text is therefore drawn
+/// this many times larger and scaled down.
+const OVERSAMPLE: i32 = 4;
+
+/// Holds the enlarged font; everything it reports is in normal pixels.
 pub struct Font(HFONT);
 
 impl Font {
@@ -118,7 +123,7 @@ impl Font {
         // ClearType colors the edges, which can't be blended over something see-through.
         Self(unsafe {
             CreateFontW(
-                -size,
+                -size * OVERSAMPLE,
                 0,
                 0,
                 0,
@@ -146,7 +151,7 @@ impl Font {
             SelectObject(dc, previous);
             _ = DeleteDC(dc);
         }
-        size.cx
+        (size.cx + OVERSAMPLE - 1) / OVERSAMPLE
     }
 
     /// GDI can't draw text with transparency, but white on black shows how strong each pixel is.
@@ -155,11 +160,11 @@ impl Font {
         let mut area = RECT {
             left: 0,
             top: 0,
-            right: width,
-            bottom: height,
+            right: width * OVERSAMPLE,
+            bottom: height * OVERSAMPLE,
         };
         unsafe {
-            let (bitmap, bits) = create_bitmap(width, height)?;
+            let (bitmap, bits) = create_bitmap(area.right, area.bottom)?;
             let dc = CreateCompatibleDC(None);
             let old_bitmap = SelectObject(dc, bitmap.into());
             let old_font = SelectObject(dc, self.0.into());
@@ -168,8 +173,8 @@ impl Font {
             let format = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
             DrawTextW(dc, &mut units, &mut area, format);
             _ = GdiFlush();
-            let drawn = std::slice::from_raw_parts(bits, (width * height) as usize);
-            let mask = drawn.iter().map(|p| p.to_be_bytes()[2]).collect();
+            let count = (width * height * OVERSAMPLE * OVERSAMPLE) as usize;
+            let mask = scale_down(std::slice::from_raw_parts(bits, count), width as usize);
             SelectObject(dc, old_font);
             SelectObject(dc, old_bitmap);
             _ = DeleteDC(dc);
@@ -183,6 +188,19 @@ impl Drop for Font {
     fn drop(&mut self) {
         unsafe { _ = DeleteObject(self.0.into()) };
     }
+}
+
+/// Averages each block of enlarged pixels into one; `width` is the width afterwards.
+fn scale_down(large: &[u32], width: usize) -> Vec<u8> {
+    let scale = OVERSAMPLE as usize;
+    let stride = width * scale;
+    let mut sums = vec![0u32; large.len() / (scale * scale)];
+    for (i, pixel) in large.iter().enumerate() {
+        let (x, y) = (i % stride / scale, i / stride / scale);
+        sums[y * width + x] += pixel & 0xFF;
+    }
+    let block = (scale * scale) as u32;
+    sums.iter().map(|sum| (sum / block) as u8).collect()
 }
 
 /// A 32-bit bitmap, all black, and its pixels from the top. The caller deletes the bitmap.
@@ -239,6 +257,16 @@ mod tests {
             assert!(at(400, 25)[0] >= 127, "{style:?}");
             assert_premultiplied(&canvas);
         }
+    }
+
+    #[test]
+    fn scaling_down_averages_each_block() {
+        let mut large = vec![0u32; 2 * 4 * 4];
+        for row in 0..4 {
+            large[row * 8..row * 8 + 4].fill(0x00FF_FFFF);
+            large[row * 8 + 4..row * 8 + 6].fill(0x00FF_FFFF);
+        }
+        assert_eq!(scale_down(&large, 2), [255, 127]);
     }
 
     #[test]

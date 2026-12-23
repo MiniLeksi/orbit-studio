@@ -12,7 +12,8 @@ use windows::core::{HSTRING, PWSTR};
 
 use crate::screen::class_name;
 
-#[derive(Default)]
+const DESKTOP: &str = "Desktop";
+
 pub struct ActiveApp {
     name: String,
     /// Reading a name from a program file takes a moment, so each is read once.
@@ -20,6 +21,14 @@ pub struct ActiveApp {
 }
 
 impl ActiveApp {
+    pub fn new() -> Self {
+        Self {
+            // Until a program has been in front, the desktop is all there is.
+            name: DESKTOP.into(),
+            known: HashMap::new(),
+        }
+    }
+
     /// Keeps the last name while Start, the taskbar or one of our own windows is in front.
     pub fn name(&mut self) -> &str {
         let front = unsafe { GetForegroundWindow() };
@@ -34,7 +43,7 @@ impl ActiveApp {
             return None;
         }
         match class_name(h).as_str() {
-            "Progman" | "WorkerW" => return Some("Desktop".into()),
+            "Progman" | "WorkerW" => return Some(DESKTOP.into()),
             "CabinetWClass" => return Some("File Explorer".into()),
             // Store apps all run inside the same Windows program; their title is their name.
             "ApplicationFrameWindow" => return title(h),
