@@ -1,9 +1,13 @@
 #![windows_subsystem = "windows"]
 
+mod accent;
 mod app;
 mod backdrop;
 mod icon_meter;
 mod layout;
+mod look;
+mod menu;
+mod opacity_slider;
 mod recovery;
 mod screen;
 mod settings;

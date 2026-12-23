@@ -10,6 +10,7 @@ last three move to `docs/changelog/vX.Y.md`.
 - **settings:** base app with tray icon, Exit, and taskbar restore after a crash ([I-001](intents/I-001-bar-dock-tray/plan.md))
 - **dock, tray:** centered pill-shaped dock and tray pill without the Windows clock ([I-001](intents/I-001-bar-dock-tray/plan.md))
 - **dock, settings:** hide or keep the dock when a window is maximized, remembered; hidden in fullscreen ([I-001](intents/I-001-bar-dock-tray/plan.md))
+- **dock, tray, settings:** transparent, opaque, blur and acrylic styles, palette, custom and recent colors, opacity slider ([I-001](intents/I-001-bar-dock-tray/plan.md))
 ### Changed
 ### Fixed
 ### Removed

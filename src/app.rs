@@ -12,11 +12,13 @@ use windows::core::{Result, w};
 use crate::backdrop::Backdrop;
 use crate::icon_meter::IconMeter;
 use crate::layout::{self, Layout};
+use crate::menu::{self, Command};
+use crate::opacity_slider;
 use crate::recovery;
 use crate::screen::{self, DockState};
 use crate::settings::{self, Settings};
 use crate::taskbar::{Taskbar, set_auto_hide, window_rect};
-use crate::tray_icon::{self, Command, TrayIcon};
+use crate::tray_icon::{self, TrayIcon};
 
 const SYNC: u32 = WM_APP + 2;
 /// Another window was opened, closed, maximized or brought to the front.
@@ -77,6 +79,7 @@ struct App {
 impl App {
     fn create(window: HWND) -> Result<Self> {
         let settings_file = settings::default_path();
+        let settings = Settings::load(&settings_file);
         let mut app = Self {
             taskbar: None,
             taskbar_events: None,
@@ -95,11 +98,11 @@ impl App {
                 ),
             ],
             front_events: None,
-            settings: Settings::load(&settings_file),
+            backdrop: Backdrop::create(settings.look)?,
+            settings,
             settings_file,
             dock: DockState::Shown,
             auto_hide: None,
-            backdrop: Backdrop::create()?,
             tray_icon: TrayIcon::create(window)?,
             state_file: recovery::default_path(),
             icon_meter: IconMeter::start(window, ICONS_MEASURED),
@@ -171,10 +174,16 @@ impl App {
     }
 
     fn apply(&mut self, settings: Settings) {
-        self.settings = settings;
+        self.preview(settings);
         // If saving fails the choice still applies until the app closes.
-        _ = settings.save(&self.settings_file);
+        _ = self.settings.save(&self.settings_file);
+    }
+
+    fn preview(&mut self, settings: Settings) {
+        self.settings = settings;
+        self.backdrop.set_look(self.settings.look);
         self.windows_changed();
+        self.show_pills();
     }
 
     fn sync(&mut self) {
@@ -315,6 +324,35 @@ unsafe extern "system" fn on_window_event(
     }
 }
 
+fn open_menu(window: HWND) {
+    let mut settings = None;
+    with_app(|app| settings = Some(app.settings.clone()));
+    let Some(mut settings) = settings else { return };
+    // The menu and the dialog keep handling messages, so the app must not be borrowed here.
+    let Ok(Some(command)) = menu::show(window, &settings) else {
+        return;
+    };
+    match command {
+        Command::SetStyle(style) => settings.look.style = style,
+        Command::SetColor(color) => settings.choose_color(color),
+        Command::PickColor => match menu::pick_color(window, &settings) {
+            Some(color) => settings.choose_color(color),
+            None => return,
+        },
+        Command::AdjustOpacity => {
+            // Without the slider the opacity simply stays as it is.
+            _ = opacity_slider::open(window, settings.look.opacity);
+            return;
+        }
+        Command::SetWhenMaximized(choice) => settings.when_maximized = choice,
+        Command::Exit => {
+            unsafe { PostQuitMessage(0) };
+            return;
+        }
+    }
+    with_app(|app| app.apply(settings));
+}
+
 unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     thread_local! {
         static TASKBAR_CREATED: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
@@ -340,18 +378,18 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             request(&SYNC_PENDING, SYNC);
         }
         tray_icon::MESSAGE if matches!(l.0 as u32, WM_RBUTTONUP | WM_LBUTTONUP) => {
-            let mut settings = Settings::default();
-            if !with_app(|app| settings = app.settings) {
-                return LRESULT(0);
-            }
-            match tray_icon::show_menu(h, &settings) {
-                Ok(Some(Command::SetWhenMaximized(choice))) => {
-                    settings.when_maximized = choice;
-                    with_app(|app| app.apply(settings));
+            open_menu(h);
+        }
+        opacity_slider::MESSAGE => {
+            with_app(|app| {
+                let mut settings = app.settings.clone();
+                settings.look.opacity = w.0 as u8;
+                if l.0 == 0 {
+                    app.preview(settings);
+                } else {
+                    app.apply(settings);
                 }
-                Ok(Some(Command::Exit)) => unsafe { PostQuitMessage(0) },
-                Ok(None) | Err(_) => {}
-            }
+            });
         }
         // Another copy of the app, or the user signing out, asks us to stop.
         WM_CLOSE => unsafe { PostQuitMessage(0) },

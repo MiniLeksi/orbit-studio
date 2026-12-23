@@ -21,7 +21,7 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - **R-12:** When the program exits, it shall restore the normal taskbar. After a crash, reopening the program or restarting Explorer shall do the same.
 
 ## Flagged concerns
-1. Blur and smooth corners may conflict: Windows 10 blurs a whole rectangle, and cutting it to a pill can bring jagged edges back. Fallback: blur inside, with a smooth painted edge on top; otherwise a more solid color.
+1. Blur with smooth corners: solved. The blur is cut one pixel inside a painted pill whose soft edge hides the steps.
 2. Flicker: none visible in the prototype. Check again in the real app.
 3. Explorer may undo centering and color when apps open or Explorer restarts; both must be reapplied without flicker.
 4. Hiding the Windows clock: solved. The tray parts left of it are shifted to close the gap.
@@ -43,3 +43,5 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - Hiding uses Windows' own auto-hide: it slides, returns at the bottom edge and frees the space for other windows.
 - The main thread never waits for Explorer during normal use: Explorer answers nothing while the taskbar slides, which made the pills appear late. Icon widths are measured on their own thread.
 - On exit Explorer is sent a tray settings change: it shrinks a hidden clock to zero width and otherwise never brings it back.
+- Acrylic is our own frosted look (blur, haze and grain): the Windows acrylic effect ignores the pill shape and tints the whole strip.
+- The defaults are blur, dark purple #2D1060 and 75% opacity, matching the previous NiceTaskbar setup.

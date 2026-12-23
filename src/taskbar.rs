@@ -1,14 +1,12 @@
 //! The real Windows taskbar: finding its parts, moving them, and putting them back.
 
-use std::ffi::c_void;
-
 use windows::Win32::Foundation::*;
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{BOOL, PCWSTR, Result, s, w};
+use windows::core::{PCWSTR, Result, w};
 
+use crate::accent::{self, Accent};
 use crate::layout::{Layout, Measured};
 use crate::recovery::Original;
 
@@ -172,7 +170,7 @@ impl Taskbar {
 
     /// Makes the taskbar's own background invisible so the painted pills show through.
     pub fn make_transparent(&self) {
-        set_accent(self.window, ACCENT_TRANSPARENT);
+        accent::set(self.window, Accent::Transparent);
     }
 
     pub fn original(&self) -> Original {
@@ -194,7 +192,7 @@ impl Taskbar {
             move_to(h, x, 0);
             x += width(h);
         }
-        set_accent(self.window, ACCENT_DISABLED);
+        accent::set(self.window, Accent::Disabled);
         set_auto_hide(original.appbar_state & ABS_AUTOHIDE != 0);
         unsafe {
             if original.clock_visible {
@@ -235,48 +233,4 @@ fn appbar(message: u32, state: u32) -> usize {
         ..Default::default()
     };
     unsafe { SHAppBarMessage(message, &mut data) }
-}
-
-const ACCENT_DISABLED: i32 = 0;
-const ACCENT_TRANSPARENT: i32 = 2;
-const WCA_ACCENT_POLICY: u32 = 19;
-
-#[repr(C)]
-struct AccentPolicy {
-    state: i32,
-    flags: u32,
-    color: u32,
-    animation: u32,
-}
-
-#[repr(C)]
-struct CompositionAttribute {
-    attribute: u32,
-    data: *mut c_void,
-    size: usize,
-}
-
-/// `SetWindowCompositionAttribute` has no import library, so it is looked up by name.
-fn set_accent(h: HWND, state: i32) {
-    type SetAttribute = unsafe extern "system" fn(HWND, *mut CompositionAttribute) -> BOOL;
-    let mut policy = AccentPolicy {
-        state,
-        flags: 2,
-        color: 0,
-        animation: 0,
-    };
-    let mut attribute = CompositionAttribute {
-        attribute: WCA_ACCENT_POLICY,
-        data: (&raw mut policy).cast(),
-        size: size_of::<AccentPolicy>(),
-    };
-    unsafe {
-        let function = GetModuleHandleW(w!("user32.dll"))
-            .ok()
-            .and_then(|user32| GetProcAddress(user32, s!("SetWindowCompositionAttribute")));
-        if let Some(function) = function {
-            let set: SetAttribute = std::mem::transmute(function);
-            _ = set(h, &mut attribute);
-        }
-    }
 }

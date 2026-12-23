@@ -1,24 +1,13 @@
-//! Our own icon in the notification area and its menu.
+//! Our own icon in the notification area.
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, Result, w};
-
-use crate::settings::{Settings, WhenMaximized};
+use windows::core::Result;
 
 pub const MESSAGE: u32 = WM_APP + 1;
 const ID: u32 = 1;
-const EXIT: usize = 1;
-const HIDE_DOCK: usize = 2;
-const KEEP_DOCK: usize = 3;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Command {
-    SetWhenMaximized(WhenMaximized),
-    Exit,
-}
 
 pub struct TrayIcon {
     owner: HWND,
@@ -66,52 +55,6 @@ impl Drop for TrayIcon {
             _ = DestroyIcon(self.icon);
         }
     }
-}
-
-/// Shows the menu and waits for a choice. Messages keep flowing meanwhile.
-pub fn show_menu(owner: HWND, settings: &Settings) -> Result<Option<Command>> {
-    unsafe {
-        let when_maximized = CreatePopupMenu()?;
-        let hides = settings.when_maximized == WhenMaximized::HideDock;
-        add_choice(when_maximized, HIDE_DOCK, w!("Hide the dock"), hides)?;
-        add_choice(
-            when_maximized,
-            KEEP_DOCK,
-            w!("Keep the dock visible"),
-            !hides,
-        )?;
-
-        let menu = CreatePopupMenu()?;
-        let title = w!("When a window is maximized");
-        // The main menu owns the submenu from here and destroys it too.
-        AppendMenuW(menu, MF_POPUP, when_maximized.0 as usize, title)?;
-        AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null())?;
-        AppendMenuW(menu, MF_STRING, EXIT, w!("Exit"))?;
-        let mut at = POINT::default();
-        GetCursorPos(&mut at)?;
-        // Without this the menu stays open when the user clicks elsewhere.
-        _ = SetForegroundWindow(owner);
-        let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN;
-        let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, owner, None);
-        DestroyMenu(menu)?;
-        Ok(match chosen.0 as usize {
-            HIDE_DOCK => Some(Command::SetWhenMaximized(WhenMaximized::HideDock)),
-            KEEP_DOCK => Some(Command::SetWhenMaximized(WhenMaximized::KeepDock)),
-            EXIT => Some(Command::Exit),
-            _ => None,
-        })
-    }
-}
-
-fn add_choice(menu: HMENU, id: usize, text: PCWSTR, chosen: bool) -> Result<()> {
-    unsafe {
-        AppendMenuW(menu, MF_STRING, id, text)?;
-        if chosen {
-            // A dot instead of a check mark: exactly one of the choices applies.
-            CheckMenuRadioItem(menu, id as u32, id as u32, id as u32, MF_BYCOMMAND.0)?;
-        }
-    }
-    Ok(())
 }
 
 /// A planet with a ring, drawn at the size Windows asks for.

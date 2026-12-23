@@ -1,0 +1,211 @@
+//! The menu behind the tray icon.
+
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::Win32::UI::Controls::Dialogs::*;
+use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::{HSTRING, PCWSTR, Result};
+
+use crate::look::{Color, Style, palette};
+use crate::settings::{Settings, WhenMaximized};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Command {
+    SetStyle(Style),
+    SetColor(Color),
+    PickColor,
+    AdjustOpacity,
+    SetWhenMaximized(WhenMaximized),
+    Exit,
+}
+
+/// Builds the menu. Windows identifies an item by a number: its place in `commands`, plus one.
+struct Builder {
+    commands: Vec<Command>,
+    swatches: Vec<HBITMAP>,
+}
+
+impl Builder {
+    fn id(&mut self, command: Command) -> usize {
+        self.commands.push(command);
+        self.commands.len()
+    }
+
+    fn item(&mut self, menu: HMENU, text: &str, command: Command) -> Result<()> {
+        let id = self.id(command);
+        unsafe { AppendMenuW(menu, MF_STRING, id, &HSTRING::from(text)) }
+    }
+
+    /// One of several choices, marked with a dot when it is the current one.
+    fn choice(&mut self, menu: HMENU, text: &str, command: Command, current: bool) -> Result<()> {
+        self.item(menu, text, command)?;
+        if current {
+            let id = self.commands.len() as u32;
+            unsafe { CheckMenuRadioItem(menu, id, id, id, MF_BYCOMMAND.0)? };
+        }
+        Ok(())
+    }
+
+    fn swatch(&mut self, menu: HMENU, color: Color, current: Color, column: bool) -> Result<()> {
+        let bitmap = swatch_bitmap(color, color == current)?;
+        self.swatches.push(bitmap);
+        let id = self.id(Command::SetColor(color));
+        let flags = MF_BITMAP | if column { MF_MENUBREAK } else { MF_STRING };
+        unsafe { AppendMenuW(menu, flags, id, PCWSTR(bitmap.0 as *const u16)) }
+    }
+
+    fn build(&mut self, settings: &Settings) -> Result<HMENU> {
+        let menu = unsafe { CreatePopupMenu()? };
+        let look = settings.look;
+
+        let styles = submenu(menu, "Style", true)?;
+        for style in Style::ALL {
+            let command = Command::SetStyle(style);
+            self.choice(styles, style.name(), command, style == look.style)?;
+        }
+
+        let colors = submenu(menu, "Color", true)?;
+        without_check_column(colors)?;
+        for (x, column) in palette().into_iter().enumerate() {
+            for (y, color) in column.into_iter().enumerate() {
+                self.swatch(colors, color, look.color, x > 0 && y == 0)?;
+            }
+        }
+        let recent = submenu(menu, "Recent colors", !settings.recent_colors.is_empty())?;
+        without_check_column(recent)?;
+        for color in &settings.recent_colors {
+            self.swatch(recent, *color, look.color, false)?;
+        }
+        self.item(menu, "Custom color...", Command::PickColor)?;
+        let opacity = format!("Opacity: {}%", look.opacity);
+        self.item(menu, &opacity, Command::AdjustOpacity)?;
+        if look.style == Style::Opaque {
+            let id = self.commands.len() as u32;
+            unsafe { _ = EnableMenuItem(menu, id, MF_BYCOMMAND | MF_GRAYED) };
+        }
+        separator(menu)?;
+
+        let maximized = submenu(menu, "When a window is maximized", true)?;
+        for (text, choice) in [
+            ("Hide the dock", WhenMaximized::HideDock),
+            ("Keep the dock visible", WhenMaximized::KeepDock),
+        ] {
+            let command = Command::SetWhenMaximized(choice);
+            self.choice(maximized, text, command, choice == settings.when_maximized)?;
+        }
+        separator(menu)?;
+        self.item(menu, "Exit", Command::Exit)?;
+        Ok(menu)
+    }
+}
+
+impl Drop for Builder {
+    fn drop(&mut self) {
+        for bitmap in &self.swatches {
+            unsafe { _ = DeleteObject((*bitmap).into()) };
+        }
+    }
+}
+
+fn separator(menu: HMENU) -> Result<()> {
+    unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) }
+}
+
+/// The parent menu destroys its submenus together with itself.
+fn submenu(parent: HMENU, text: &str, enabled: bool) -> Result<HMENU> {
+    unsafe {
+        let menu = CreatePopupMenu()?;
+        let flags = MF_POPUP | if enabled { MF_ENABLED } else { MF_GRAYED };
+        AppendMenuW(parent, flags, menu.0 as usize, &HSTRING::from(text))?;
+        Ok(menu)
+    }
+}
+
+fn without_check_column(menu: HMENU) -> Result<()> {
+    let info = MENUINFO {
+        cbSize: size_of::<MENUINFO>() as u32,
+        fMask: MIM_STYLE,
+        dwStyle: MNS_NOCHECK,
+        ..Default::default()
+    };
+    unsafe { SetMenuInfo(menu, &info) }
+}
+
+/// A square of the color. The current one gets a frame that contrasts with it.
+fn swatch_bitmap(color: Color, current: bool) -> Result<HBITMAP> {
+    let size = 20 * unsafe { GetDpiForSystem() } as i32 / 96;
+    let brightness = u32::from(color.red) * 3 + u32::from(color.green) * 6 + u32::from(color.blue);
+    let frame = if brightness > 1275 {
+        0x0000_0000
+    } else {
+        0x00FF_FFFF
+    };
+    unsafe {
+        let screen = GetDC(None);
+        let bitmap = CreateCompatibleBitmap(screen, size, size);
+        let dc = CreateCompatibleDC(Some(screen));
+        let previous = SelectObject(dc, bitmap.into());
+        let fill = |inset: i32, value: u32| {
+            let brush = CreateSolidBrush(COLORREF(value));
+            let area = RECT {
+                left: inset,
+                top: inset,
+                right: size - inset,
+                bottom: size - inset,
+            };
+            FillRect(dc, &area, brush);
+            _ = DeleteObject(brush.into());
+        };
+        fill(0, color.to_colorref());
+        if current {
+            fill(size / 8, frame);
+            fill(size / 4, color.to_colorref());
+        }
+        SelectObject(dc, previous);
+        _ = DeleteDC(dc);
+        ReleaseDC(None, screen);
+        if bitmap.is_invalid() {
+            return Err(windows::core::Error::from_thread());
+        }
+        Ok(bitmap)
+    }
+}
+
+/// Shows the menu at the mouse and waits for a choice. Messages keep flowing meanwhile.
+pub fn show(owner: HWND, settings: &Settings) -> Result<Option<Command>> {
+    let mut builder = Builder {
+        commands: vec![],
+        swatches: vec![],
+    };
+    let menu = builder.build(settings)?;
+    unsafe {
+        let mut at = POINT::default();
+        GetCursorPos(&mut at)?;
+        // Without this the menu stays open when the user clicks elsewhere.
+        _ = SetForegroundWindow(owner);
+        let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN;
+        let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, owner, None);
+        DestroyMenu(menu)?;
+        let index = (chosen.0 as usize).checked_sub(1);
+        Ok(index.and_then(|i| builder.commands.get(i).copied()))
+    }
+}
+
+/// Windows' own color dialog; `None` when cancelled.
+pub fn pick_color(owner: HWND, settings: &Settings) -> Option<Color> {
+    let mut custom = [COLORREF(0x00FF_FFFF); 16];
+    for (slot, color) in custom.iter_mut().zip(&settings.recent_colors) {
+        *slot = COLORREF(color.to_colorref());
+    }
+    let mut dialog = CHOOSECOLORW {
+        lStructSize: size_of::<CHOOSECOLORW>() as u32,
+        hwndOwner: owner,
+        rgbResult: COLORREF(settings.look.color.to_colorref()),
+        lpCustColors: custom.as_mut_ptr(),
+        Flags: CC_RGBINIT | CC_FULLOPEN,
+        ..Default::default()
+    };
+    let accepted = unsafe { ChooseColorW(&mut dialog) }.as_bool();
+    accepted.then(|| Color::from_colorref(dialog.rgbResult.0))
+}
