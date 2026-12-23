@@ -41,8 +41,10 @@ status: approved
 - One frame takes 1.0 ms. A sweep without a pause costs 18% of one core, 1.5% of the whole processor here, and about as much again in Explorer.
 - Mouse away from the dock: 0 ms of CPU time in 12 seconds. The effect on its own used at most 5.2 MB.
 - A white window opened behind the see-through dock shows a dark square around the enlarged icon for up to a quarter of a second, until the background is corrected.
-- In one of nine runs the effect hid for a third of a second without a known cause, and came back by itself.
+- Left clicks reach the real icon: a test window reacted the same with and without the effect.
+- In two of 21 runs with that white window the effect hid for a third of a second and came back by itself. The length fits the pause after another window covers an icon; which window is not known. It never happened while logging.
 
 ## Flagged concerns
 1. Windows sends no event when the mouse reaches the dock, so its position has to be asked for (R-7).
 2. The estimated background of an enlarged icon is a smooth blend from left to right; sharp text behind a see-through dock looks smeared there until the mouse leaves.
+3. While an icon is enlarged its active mark stays as it was before the mouse came. After a click it only changes once the mouse leaves.

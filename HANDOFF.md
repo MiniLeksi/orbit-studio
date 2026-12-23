@@ -12,7 +12,7 @@
 - [I-002 spec](intents/I-002-dock-hover/spec.md), [I-002 plan](intents/I-002-dock-hover/plan.md)
 
 ## Open
-- Not tried yet in the installed program: the "Icon effect" switch, stopping for fullscreen apps, an Explorer restart, and clicks, right-clicks, previews and dragging through the enlarged icon.
+- Not tried yet in the installed program: the "Icon effect" switch, stopping for fullscreen apps, an Explorer restart, and right-clicks, previews and dragging through the enlarged icon. Left clicks work.
 - Live test of the effect beside an installed copy: `cargo test --release real_dock -- --ignored --nocapture`, with someone moving the mouse.
 - The commits of I-002 are not on GitHub yet; they go up when the owner accepts it.
 - The trial of I-001 passed: start after a PC restart, music player, windows staying clear of the top bar, opacity slider, custom color, fullscreen, an Explorer restart, and memory under 20 MB.
