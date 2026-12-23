@@ -12,6 +12,7 @@ last three move to `docs/changelog/vX.Y.md`.
 - **dock, settings:** hide or keep the dock when a window is maximized, remembered; hidden in fullscreen ([I-001](intents/I-001-bar-dock-tray/plan.md))
 - **dock, tray, settings:** transparent, opaque, blur and acrylic styles, palette, custom and recent colors, opacity slider ([I-001](intents/I-001-bar-dock-tray/plan.md))
 - **settings:** Start with Windows, and an install script ([I-001](intents/I-001-bar-dock-tray/plan.md))
+- **bar:** top bar with app name, date and clock ([I-001](intents/I-001-bar-dock-tray/plan.md))
 ### Changed
 ### Fixed
 ### Removed

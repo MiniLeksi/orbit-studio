@@ -1,0 +1,259 @@
+//! Pixels to draw on before they go to the screen: tinted pills and smooth text.
+
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows::core::{Result, w};
+
+use crate::layout::{Pill, coverage};
+use crate::look::{Color, Look, Style};
+
+pub struct Canvas {
+    pub width: i32,
+    pub height: i32,
+    /// Premultiplied ARGB, row by row from the top.
+    pub pixels: Vec<u32>,
+}
+
+/// How much more solid frosted glass is than plain blur.
+const FROST_HAZE: f32 = 0.25;
+
+/// Brightness of the grain at one pixel, 0 to 1. The same pixel always gets the same value, so
+/// the grain doesn't flicker when it is redrawn.
+fn grain(x: u32, y: u32) -> f32 {
+    let mut n = x.wrapping_mul(0x9E37_79B1) ^ y.wrapping_mul(0x85EB_CA77);
+    n = (n ^ (n >> 15)).wrapping_mul(0xC2B2_AE3D);
+    (n >> 24) as f32 / 255.0
+}
+
+impl Canvas {
+    pub fn new(width: i32, height: i32) -> Self {
+        Self {
+            width,
+            height,
+            pixels: vec![0; (width * height) as usize],
+        }
+    }
+
+    pub fn fill(&mut self, pills: &[Pill], radius: i32, look: Look) {
+        let frosted = look.style == Style::Acrylic;
+        let opacity = if frosted {
+            look.alpha() + (1.0 - look.alpha()) * FROST_HAZE
+        } else {
+            look.alpha()
+        };
+        let stride = self.width as usize;
+        for (i, pixel) in self.pixels.iter_mut().enumerate() {
+            let (column, row) = (i % stride, i / stride);
+            let (x, y) = (column as f32 + 0.5, row as f32 + 0.5);
+            let inside = pills
+                .iter()
+                .map(|p| coverage(p, radius as f32, x, y))
+                .fold(0.0, f32::max);
+            let alpha = inside * opacity;
+            // Frost lightens the color by 4 to 12 percent, differently at every pixel.
+            let frost = if frosted {
+                0.04 + 0.08 * grain(column as u32, row as u32)
+            } else {
+                0.0
+            };
+            let scaled =
+                |v: u8| ((f32::from(v) * (1.0 - frost) + 255.0 * frost) * alpha).round() as u8;
+            let color = look.color;
+            *pixel = u32::from_be_bytes([
+                scaled(255),
+                scaled(color.red),
+                scaled(color.green),
+                scaled(color.blue),
+            ]);
+        }
+    }
+
+    /// Blends `color` over the pixels, as strongly as `mask` says (0 to 255 per pixel).
+    fn blend(&mut self, mask: &[u8], x: i32, width: i32, color: Color) {
+        for (i, strength) in mask.iter().enumerate().filter(|(_, s)| **s > 0) {
+            let (column, row) = (x + i as i32 % width, i as i32 / width);
+            if !(0..self.width).contains(&column) || !(0..self.height).contains(&row) {
+                continue;
+            }
+            let pixel = &mut self.pixels[(row * self.width + column) as usize];
+            let [a, r, g, b] = pixel.to_be_bytes();
+            let mix = |below: u8, above: u8| {
+                let s = u32::from(*strength);
+                ((u32::from(above) * s + u32::from(below) * (255 - s) + 127) / 255) as u8
+            };
+            *pixel = u32::from_be_bytes([
+                mix(a, 255),
+                mix(r, color.red),
+                mix(g, color.green),
+                mix(b, color.blue),
+            ]);
+        }
+    }
+
+    /// Draws one line of text, centered from top to bottom and shortened with "..." if it is
+    /// wider than `width`.
+    pub fn text(
+        &mut self,
+        text: &str,
+        font: &Font,
+        x: i32,
+        width: i32,
+        color: Color,
+    ) -> Result<()> {
+        if width <= 0 || text.is_empty() {
+            return Ok(());
+        }
+        let mask = font.mask(text, width, self.height)?;
+        self.blend(&mask, x, width, color);
+        Ok(())
+    }
+}
+
+pub struct Font(HFONT);
+
+impl Font {
+    pub fn new(size: i32, bold: bool) -> Self {
+        let weight = if bold { FW_SEMIBOLD } else { FW_NORMAL };
+        // ClearType colors the edges, which can't be blended over something see-through.
+        Self(unsafe {
+            CreateFontW(
+                -size,
+                0,
+                0,
+                0,
+                weight.0 as i32,
+                0,
+                0,
+                0,
+                DEFAULT_CHARSET,
+                OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS,
+                ANTIALIASED_QUALITY,
+                0,
+                w!("Segoe UI"),
+            )
+        })
+    }
+
+    pub fn width(&self, text: &str) -> i32 {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut size = SIZE::default();
+        unsafe {
+            let dc = CreateCompatibleDC(None);
+            let previous = SelectObject(dc, self.0.into());
+            _ = GetTextExtentPoint32W(dc, &units, &mut size);
+            SelectObject(dc, previous);
+            _ = DeleteDC(dc);
+        }
+        size.cx
+    }
+
+    /// GDI can't draw text with transparency, but white on black shows how strong each pixel is.
+    fn mask(&self, text: &str, width: i32, height: i32) -> Result<Vec<u8>> {
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        let mut area = RECT {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
+        unsafe {
+            let (bitmap, bits) = create_bitmap(width, height)?;
+            let dc = CreateCompatibleDC(None);
+            let old_bitmap = SelectObject(dc, bitmap.into());
+            let old_font = SelectObject(dc, self.0.into());
+            SetTextColor(dc, COLORREF(0x00FF_FFFF));
+            SetBkMode(dc, TRANSPARENT);
+            let format = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
+            DrawTextW(dc, &mut units, &mut area, format);
+            _ = GdiFlush();
+            let drawn = std::slice::from_raw_parts(bits, (width * height) as usize);
+            let mask = drawn.iter().map(|p| p.to_be_bytes()[2]).collect();
+            SelectObject(dc, old_font);
+            SelectObject(dc, old_bitmap);
+            _ = DeleteDC(dc);
+            _ = DeleteObject(bitmap.into());
+            Ok(mask)
+        }
+    }
+}
+
+impl Drop for Font {
+    fn drop(&mut self) {
+        unsafe { _ = DeleteObject(self.0.into()) };
+    }
+}
+
+/// A 32-bit bitmap, all black, and its pixels from the top. The caller deletes the bitmap.
+pub fn create_bitmap(width: i32, height: i32) -> Result<(HBITMAP, *mut u32)> {
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: width,
+            biHeight: -height,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    let bitmap = unsafe { CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)? };
+    Ok((bitmap, bits.cast()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::{Measured, arrange};
+
+    fn assert_premultiplied(canvas: &Canvas) {
+        // A color stronger than its opacity shows up as bright specks.
+        for [alpha, colors @ ..] in canvas.pixels.iter().map(|p| p.to_be_bytes()) {
+            assert!(colors.iter().all(|c| *c <= alpha));
+        }
+    }
+
+    #[test]
+    fn no_style_draws_outside_the_pills() {
+        let layout = arrange(Measured {
+            bar_width: 800,
+            bar_height: 50,
+            buttons_width: 180,
+            icons_width: 120,
+            tray_left: 700,
+            dpi: 120,
+        });
+        for style in Style::ALL {
+            let look = Look {
+                style,
+                color: Color::new(255, 128, 0),
+                opacity: 50,
+            };
+            let mut canvas = Canvas::new(800, 50);
+            canvas.fill(&layout.pills, layout.radius, look);
+            let at = |x: usize, y: usize| canvas.pixels[y * 800 + x].to_be_bytes();
+            assert_eq!(at(0, 25), [0; 4], "{style:?}");
+            assert_eq!(at(799, 25), [0; 4], "{style:?}");
+            assert!(at(400, 25)[0] >= 127, "{style:?}");
+            assert_premultiplied(&canvas);
+        }
+    }
+
+    #[test]
+    fn long_text_stays_in_its_place() {
+        let font = Font::new(15, true);
+        let mut canvas = Canvas::new(300, 35);
+        let long = "A very long program name that can't possibly fit in here";
+        assert!(font.width(long) > 100);
+        let white = Color::new(255, 255, 255);
+        canvas.text(long, &font, 20, 100, white).unwrap();
+        let used: Vec<usize> = (0..canvas.pixels.len())
+            .filter(|i| canvas.pixels[*i] != 0)
+            .map(|i| i % 300)
+            .collect();
+        assert!(used.len() > 50);
+        assert!(used.iter().all(|x| (20..120).contains(x)));
+        assert_premultiplied(&canvas);
+    }
+}

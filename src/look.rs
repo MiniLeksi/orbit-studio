@@ -33,6 +33,11 @@ impl Color {
         Some(Self { red, green, blue })
     }
 
+    /// Whether dark text reads better on it. Eyes are most sensitive to green, least to blue.
+    pub fn is_light(self) -> bool {
+        u32::from(self.red) * 3 + u32::from(self.green) * 6 + u32::from(self.blue) > 1275
+    }
+
     /// Moves towards `other`; 0 stays, 100 arrives.
     fn mix(self, other: Self, percent: u32) -> Self {
         let blend = |a: u8, b: u8| {
@@ -90,6 +95,10 @@ impl Default for Look {
 }
 
 impl Look {
+    pub fn is_blurred(&self) -> bool {
+        matches!(self.style, Style::Blur | Style::Acrylic)
+    }
+
     pub fn alpha(&self) -> f32 {
         match self.style {
             Style::Opaque => 1.0,

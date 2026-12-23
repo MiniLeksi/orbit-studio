@@ -1,8 +1,11 @@
 #![windows_subsystem = "windows"]
 
 mod accent;
+mod active_app;
 mod app;
 mod backdrop;
+mod canvas;
+mod clock;
 mod icon_meter;
 mod layout;
 mod look;
@@ -12,7 +15,9 @@ mod recovery;
 mod screen;
 mod settings;
 mod startup;
+mod surface;
 mod taskbar;
+mod top_bar;
 mod tray_icon;
 
 use windows::Win32::Foundation::*;

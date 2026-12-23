@@ -142,8 +142,7 @@ fn without_check_column(menu: HMENU) -> Result<()> {
 /// A square of the color. The current one gets a frame that contrasts with it.
 fn swatch_bitmap(color: Color, current: bool) -> Result<HBITMAP> {
     let size = 20 * unsafe { GetDpiForSystem() } as i32 / 96;
-    let brightness = u32::from(color.red) * 3 + u32::from(color.green) * 6 + u32::from(color.blue);
-    let frame = if brightness > 1275 {
+    let frame = if color.is_light() {
         0x0000_0000
     } else {
         0x00FF_FFFF

@@ -111,7 +111,7 @@ fn covers(window: &RECT, monitor: &RECT) -> bool {
         && window.bottom >= monitor.bottom
 }
 
-fn class_name(h: HWND) -> String {
+pub fn class_name(h: HWND) -> String {
     let mut buffer = [0u16; 64];
     let length = unsafe { GetClassNameW(h, &mut buffer) };
     String::from_utf16_lossy(&buffer[..length as usize])

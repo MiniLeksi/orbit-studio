@@ -1,4 +1,4 @@
-//! The hidden main window: it listens for taskbar changes and keeps the dock in place.
+//! The hidden main window: it listens for changes and keeps the dock and top bar up to date.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -6,10 +6,12 @@ use std::path::PathBuf;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Result, w};
 
 use crate::backdrop::Backdrop;
+use crate::clock;
 use crate::icon_meter::IconMeter;
 use crate::layout::{self, Layout};
 use crate::menu::{self, Command};
@@ -19,6 +21,7 @@ use crate::screen::{self, DockState};
 use crate::settings::{self, Settings};
 use crate::startup::Startup;
 use crate::taskbar::{Taskbar, set_auto_hide, window_rect};
+use crate::top_bar::{self, TopBar};
 use crate::tray_icon::{self, TrayIcon};
 
 const SYNC: u32 = WM_APP + 2;
@@ -28,6 +31,7 @@ const WINDOWS_CHANGED: u32 = WM_APP + 3;
 const ICONS_MEASURED: u32 = WM_APP + 4;
 const SAFETY_TIMER: usize = 1;
 const SETTLED_TIMER: usize = 2;
+const CLOCK_TIMER: usize = 3;
 /// Slide steps come about 15 ms apart; a longer pause means the slide is over.
 const SETTLED_AFTER_MS: u32 = 50;
 /// Catches the few changes Windows sends no event for.
@@ -62,6 +66,7 @@ struct App {
     /// Size changes of the window in front; following every window would be costly.
     front_events: Option<(HWND, EventHook)>,
     backdrop: Backdrop,
+    top_bar: TopBar,
     tray_icon: TrayIcon,
     state_file: PathBuf,
     settings_file: PathBuf,
@@ -100,6 +105,7 @@ impl App {
             ],
             front_events: None,
             backdrop: Backdrop::create(settings.look)?,
+            top_bar: TopBar::create(window)?,
             settings,
             settings_file,
             dock: DockState::Shown,
@@ -112,12 +118,14 @@ impl App {
             bar_top: 0,
         };
         app.look_for_taskbar();
+        app.show_top_bar();
         Ok(app)
     }
 
     /// Right after signing in there may be no taskbar yet; the safety timer then tries again.
     fn look_for_taskbar(&mut self) {
         self.tray_icon.retry();
+        self.top_bar.reserve();
         if self.taskbar.is_none()
             && let Ok(taskbar) = Taskbar::find()
         {
@@ -166,6 +174,21 @@ impl App {
             self.dock = dock;
             self.sync();
         }
+        self.show_top_bar();
+    }
+
+    fn show_top_bar(&mut self) {
+        if self.dock == DockState::Covered {
+            self.top_bar.hide();
+        } else {
+            // A failed paint is retried with the next change, or by the safety timer.
+            _ = self.top_bar.show(self.settings.look);
+        }
+    }
+
+    fn screen_changed(&mut self) {
+        self.top_bar.claim_area();
+        self.show_top_bar();
     }
 
     fn follow_front_window(&mut self) {
@@ -256,6 +279,7 @@ impl App {
     fn explorer_restarted(&mut self) {
         self.tray_icon.add();
         self.taskbar = None;
+        self.top_bar.explorer_restarted();
         self.look_for_taskbar();
     }
 }
@@ -334,6 +358,17 @@ unsafe extern "system" fn on_window_event(
     }
 }
 
+fn schedule_clock(window: HWND) {
+    unsafe {
+        SetTimer(
+            Some(window),
+            CLOCK_TIMER,
+            clock::until_next_minute_ms(),
+            None,
+        )
+    };
+}
+
 fn open_menu(window: HWND) {
     let mut settings = None;
     with_app(|app| settings = Some(app.settings.clone()));
@@ -393,10 +428,24 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             unsafe { _ = KillTimer(Some(h), SETTLED_TIMER) };
             request(&SYNC_PENDING, SYNC);
         }
+        WM_TIMER if w.0 == CLOCK_TIMER => {
+            with_app(App::show_top_bar);
+            schedule_clock(h);
+        }
         WM_TIMER => {
             with_app(App::look_for_taskbar);
             request(&WINDOWS_PENDING, WINDOWS_CHANGED);
             request(&SYNC_PENDING, SYNC);
+        }
+        WM_TIMECHANGE => {
+            with_app(App::show_top_bar);
+            schedule_clock(h);
+        }
+        WM_DISPLAYCHANGE => {
+            with_app(App::screen_changed);
+        }
+        top_bar::MESSAGE if w.0 as u32 == ABN_POSCHANGED => {
+            with_app(App::screen_changed);
         }
         tray_icon::MESSAGE if matches!(l.0 as u32, WM_RBUTTONUP | WM_LBUTTONUP) => {
             open_menu(h);
@@ -454,6 +503,7 @@ pub fn run() -> Result<()> {
         let app = App::create(window)?;
         APP.with(|cell| *cell.borrow_mut() = Some(app));
         SetTimer(Some(window), SAFETY_TIMER, SAFETY_INTERVAL_MS, None);
+        schedule_clock(window);
 
         let mut message = MSG::default();
         while GetMessageW(&mut message, None, 0, 0).0 > 0 {
