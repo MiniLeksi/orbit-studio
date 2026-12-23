@@ -15,7 +15,7 @@
 - Passed in the trial so far: start after a PC restart, music player.
 - T-10 was tried on two real windows, but not yet in the installed program or with Discord itself.
 - Full-day trial: look at memory at the end of the day (it was 18.8 to 19.5 MB over one hour, see the plan). NiceTaskbar stays installed until the trial went well.
-- GitHub: public repository `MiniLeksi/orbit-studio`. It has no license yet, so others may read the code but not reuse it.
+- GitHub: public repository `MiniLeksi/orbit-studio`. MIT license.
 - CI: checks run locally through `scripts/check.ps1`; nothing runs them on GitHub yet.
 - Not tested yet: a real Explorer restart (only its announcement was simulated), dragging the opacity slider, the custom color dialog, a real fullscreen game.
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.

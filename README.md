@@ -11,3 +11,6 @@ All checks: `powershell -ExecutionPolicy Bypass -File scripts/check.ps1`
 - [docs/](docs/README.md): tutorials, how-to guides, reference, explanation, decisions (ADRs)
 - [intents/](intents/README.md): what is being built and why
 - [CHANGELOG.md](CHANGELOG.md)
+
+## License
+[MIT](LICENSE)

@@ -3,6 +3,7 @@ name = "orbit-studio"
 version = "0.1.0"
 edition = "2024"
 description = "Light Windows 10 top bar, floating dock and tray pill"
+license = "MIT"
 publish = false
 
 [dependencies.windows]
