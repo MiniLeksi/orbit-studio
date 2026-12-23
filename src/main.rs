@@ -12,6 +12,7 @@ mod look;
 mod media;
 mod menu;
 mod opacity_slider;
+mod parts;
 mod recovery;
 mod screen;
 mod settings;

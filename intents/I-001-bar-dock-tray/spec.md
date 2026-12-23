@@ -53,3 +53,7 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - CPU and memory update every 2 seconds. CPU is the busy share of all cores together.
 - Music: an app that is playing wins; otherwise the app Windows considers current is shown, also while paused, so play can be pressed.
 - The song is read again 0.3 seconds after each change and every 5 seconds. The play/pause symbol was wrong once in about 30 presses before this; the cause was never caught, so this is a safeguard and not a proven fix.
+- Dock off gives back the normal Windows taskbar, and the tray pill goes with it: the tray icons, ours included, must stay within reach.
+- Tray pill off removes only the pill behind the tray icons.
+- The Windows clock is hidden only while the top bar shows one (this narrows R-5), so there is always a clock.
+- Top bar off frees its space. The program claims and returns that space once at every start, because that makes Explorer drop a strip left by a crash.

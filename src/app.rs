@@ -17,12 +17,13 @@ use crate::layout::{self, Layout};
 use crate::media;
 use crate::menu::{self, Command};
 use crate::opacity_slider;
+use crate::parts::Part;
 use crate::recovery;
 use crate::screen::{self, DockState};
 use crate::settings::{self, Settings};
 use crate::startup::Startup;
 use crate::surface;
-use crate::taskbar::{Taskbar, set_auto_hide, window_rect};
+use crate::taskbar::{Taskbar, replaces_clock, set_auto_hide, window_rect};
 use crate::top_bar::{self, TopBar};
 use crate::tray_icon::{self, TrayIcon};
 
@@ -119,6 +120,9 @@ impl App {
             layout: None,
             bar_top: 0,
         };
+        // Also with the bar switched off: claiming space makes Explorer drop the strip that a crashed
+        // run left behind. `show_top_bar` gives our own claim back.
+        app.top_bar.reserve();
         app.look_for_taskbar();
         app.show_top_bar();
         Ok(app)
@@ -127,12 +131,32 @@ impl App {
     /// Right after signing in there may be no taskbar yet; the safety timer then tries again.
     fn look_for_taskbar(&mut self) {
         self.tray_icon.retry();
-        self.top_bar.reserve();
-        if self.taskbar.is_none()
+        if self.settings.parts.shows(Part::TopBar) {
+            self.top_bar.reserve();
+        }
+        if !self.settings.parts.shows(Part::Dock) {
+            self.give_back_taskbar();
+        } else if self.taskbar.is_none()
             && let Ok(taskbar) = Taskbar::find()
         {
             _ = self.take_over(taskbar);
         }
+    }
+
+    /// Does nothing if the taskbar isn't ours. It can be without us knowing, after a crash.
+    fn give_back_taskbar(&mut self) {
+        let original = recovery::load(&self.state_file);
+        if original.is_none() && self.taskbar.is_none() {
+            return;
+        }
+        self.backdrop.hide();
+        self.taskbar_events = None;
+        if let Some(taskbar) = self.taskbar.take().or_else(|| Taskbar::find().ok()) {
+            taskbar.restore(original.unwrap_or_default());
+            // If this fails the taskbar is restored once more, which is harmless.
+            _ = recovery::clear(&self.state_file);
+        }
+        self.layout = None;
     }
 
     fn take_over(&mut self, taskbar: Taskbar) -> Result<()> {
@@ -180,16 +204,21 @@ impl App {
     }
 
     fn show_top_bar(&mut self) {
-        if self.dock == DockState::Covered {
+        let parts = self.settings.parts;
+        if !parts.shows(Part::TopBar) {
+            self.top_bar.release();
+        } else if self.dock == DockState::Covered {
             self.top_bar.hide();
         } else {
             // A failed paint is retried with the next change, or by the safety timer.
-            _ = self.top_bar.show(self.settings.look);
+            _ = self.top_bar.show(self.settings.look, parts);
         }
     }
 
     fn screen_changed(&mut self) {
-        self.top_bar.claim_area();
+        if self.settings.parts.shows(Part::TopBar) {
+            self.top_bar.claim_area();
+        }
         self.show_top_bar();
     }
 
@@ -216,10 +245,22 @@ impl App {
     }
 
     fn preview(&mut self, settings: Settings) {
-        self.settings = settings;
+        let before = std::mem::replace(&mut self.settings, settings);
         self.backdrop.set_look(self.settings.look);
+        if before.parts != self.settings.parts {
+            self.parts_changed(replaces_clock(before.parts));
+        }
         self.windows_changed();
         self.show_pills();
+    }
+
+    fn parts_changed(&mut self, replaced_clock: bool) {
+        if replaced_clock != replaces_clock(self.settings.parts) {
+            // Taking the taskbar over again starts from its original state, clock included.
+            self.taskbar = None;
+        }
+        self.look_for_taskbar();
+        self.sync();
     }
 
     fn sync(&mut self) {
@@ -250,8 +291,11 @@ impl App {
             return;
         };
         taskbar.make_transparent();
-        taskbar.hide_clock();
-        let layout = layout::arrange(taskbar.measure(icons_width));
+        let parts = self.settings.parts;
+        if replaces_clock(parts) {
+            taskbar.hide_clock();
+        }
+        let layout = layout::arrange(taskbar.measure(icons_width, parts));
         taskbar.place_dock(&layout);
         self.layout = Some(layout);
         self.show_pills();
@@ -281,19 +325,15 @@ impl App {
     fn explorer_restarted(&mut self) {
         self.tray_icon.add();
         self.taskbar = None;
-        self.top_bar.explorer_restarted();
+        self.top_bar.release();
         self.look_for_taskbar();
+        self.show_top_bar();
     }
 }
 
 impl Drop for App {
     fn drop(&mut self) {
-        self.taskbar_events = None;
-        if let Some(taskbar) = &self.taskbar {
-            taskbar.restore(recovery::load(&self.state_file).unwrap_or_default());
-            // If this fails the next start restores once more, which is harmless.
-            _ = recovery::clear(&self.state_file);
-        }
+        self.give_back_taskbar();
     }
 }
 
@@ -393,6 +433,7 @@ fn open_menu(window: HWND) {
             _ = opacity_slider::open(window, settings.look.opacity);
             return;
         }
+        Command::TogglePart(part) => settings.parts.toggle(part),
         Command::SetWhenMaximized(choice) => settings.when_maximized = choice,
         Command::SetStartWithWindows(on) => {
             let changed = startup.map(|s| s.set(on));

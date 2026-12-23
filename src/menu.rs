@@ -8,6 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, Result};
 
 use crate::look::{Color, Style, palette};
+use crate::parts::Part;
 use crate::settings::{Settings, WhenMaximized};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -16,6 +17,7 @@ pub enum Command {
     SetColor(Color),
     PickColor,
     AdjustOpacity,
+    TogglePart(Part),
     SetWhenMaximized(WhenMaximized),
     SetStartWithWindows(bool),
     Exit,
@@ -44,6 +46,41 @@ impl Builder {
         if current {
             let id = self.commands.len() as u32;
             unsafe { CheckMenuRadioItem(menu, id, id, id, MF_BYCOMMAND.0)? };
+        }
+        Ok(())
+    }
+
+    /// Something that is on or off, marked with a check when it is on.
+    fn switch(&mut self, menu: HMENU, text: &str, command: Command, on: bool) -> Result<()> {
+        self.item(menu, text, command)?;
+        if on {
+            let id = self.commands.len() as u32;
+            unsafe { CheckMenuItem(menu, id, (MF_BYCOMMAND | MF_CHECKED).0) };
+        }
+        Ok(())
+    }
+
+    /// Grays out the item added last.
+    fn disable_last(&self, menu: HMENU) {
+        let id = self.commands.len() as u32;
+        unsafe { _ = EnableMenuItem(menu, id, MF_BYCOMMAND | MF_GRAYED) };
+    }
+
+    fn parts(&mut self, menu: HMENU, settings: &Settings) -> Result<()> {
+        for part in Part::ALL {
+            if part == Part::Dock {
+                separator(menu)?;
+            }
+            let on = settings.parts.is_on(part);
+            // Indented under the part it needs.
+            let text = match part.base() {
+                Some(_) => format!("    {}", part.label()),
+                None => part.label().into(),
+            };
+            self.switch(menu, &text, Command::TogglePart(part), on)?;
+            if part.base().is_some_and(|base| !settings.parts.is_on(base)) {
+                self.disable_last(menu);
+            }
         }
         Ok(())
     }
@@ -82,12 +119,14 @@ impl Builder {
         let opacity = format!("Opacity: {}%", look.opacity);
         self.item(menu, &opacity, Command::AdjustOpacity)?;
         if look.style == Style::Opaque {
-            let id = self.commands.len() as u32;
-            unsafe { _ = EnableMenuItem(menu, id, MF_BYCOMMAND | MF_GRAYED) };
+            self.disable_last(menu);
         }
         separator(menu)?;
 
-        let maximized = submenu(menu, "When a window is maximized", true)?;
+        let parts = submenu(menu, "Show", true)?;
+        self.parts(parts, settings)?;
+        let has_dock = settings.parts.shows(Part::Dock);
+        let maximized = submenu(menu, "When a window is maximized", has_dock)?;
         for (text, choice) in [
             ("Hide the dock", WhenMaximized::HideDock),
             ("Keep the dock visible", WhenMaximized::KeepDock),
@@ -96,11 +135,7 @@ impl Builder {
             self.choice(maximized, text, command, choice == settings.when_maximized)?;
         }
         let toggle = Command::SetStartWithWindows(!starts_with_windows);
-        self.item(menu, "Start with Windows", toggle)?;
-        if starts_with_windows {
-            let id = self.commands.len() as u32;
-            unsafe { CheckMenuItem(menu, id, (MF_BYCOMMAND | MF_CHECKED).0) };
-        }
+        self.switch(menu, "Start with Windows", toggle, starts_with_windows)?;
         separator(menu)?;
         self.item(menu, "Exit", Command::Exit)?;
         Ok(menu)

@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::look::{Color, LOWEST_OPACITY, Look, Style, remember};
+use crate::parts::Parts;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum WhenMaximized {
@@ -15,6 +16,7 @@ pub enum WhenMaximized {
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Settings {
     pub when_maximized: WhenMaximized,
+    pub parts: Parts,
     pub look: Look,
     pub recent_colors: Vec<Color>,
 }
@@ -50,6 +52,7 @@ impl Settings {
                 "keep" => self.when_maximized = WhenMaximized::KeepDock,
                 _ => {}
             },
+            "parts_off" => self.parts = Parts::read_off(value),
             "style" => {
                 let known = Style::ALL.into_iter().find(|s| s.name() == value);
                 self.look.style = known.unwrap_or(self.look.style);
@@ -78,7 +81,8 @@ impl Settings {
         };
         let recent: Vec<String> = self.recent_colors.iter().map(|c| c.to_hex()).collect();
         format!(
-            "when_maximized={when_maximized}\nstyle={}\ncolor={}\nopacity={}\nrecent_colors={}\n",
+            "when_maximized={when_maximized}\nparts_off={}\nstyle={}\ncolor={}\nopacity={}\nrecent_colors={}\n",
+            self.parts.write_off(),
             self.look.style.name(),
             self.look.color.to_hex(),
             self.look.opacity,
@@ -100,6 +104,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parts::Part;
 
     #[test]
     fn choices_survive_a_restart() {
@@ -114,6 +119,7 @@ mod tests {
                 };
                 settings.look.style = style;
                 settings.look.opacity = 35;
+                settings.parts.toggle(Part::Music);
                 settings.choose_color(Color::new(1, 2, 3));
                 settings.choose_color(Color::new(200, 100, 0));
                 settings.save(&path).unwrap();

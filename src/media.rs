@@ -69,6 +69,7 @@ enum Signal {
     /// Another song, or play and pause.
     Song,
     Press(Button),
+    Stop,
 }
 
 pub struct Media {
@@ -103,6 +104,13 @@ impl Media {
     }
 }
 
+impl Drop for Media {
+    fn drop(&mut self) {
+        // The thread ends by itself; waiting for it could mean waiting for a slow app.
+        _ = self.signals.send(Signal::Stop);
+    }
+}
+
 struct Listener {
     signals: Sender<Signal>,
     song: Arc<Mutex<Option<Song>>>,
@@ -114,13 +122,16 @@ impl Listener {
     fn run(&self, waiting: &Receiver<Signal>) {
         unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
         loop {
-            // Ends only with an error, such as the service restarting; then start over.
-            _ = self.listen(waiting);
+            // An error means the service isn't there, or restarted; then start over.
+            if self.listen(waiting).is_ok() {
+                return;
+            }
             self.publish(None);
             std::thread::sleep(RETRY_AFTER);
         }
     }
 
+    /// Returns without an error only when told to stop.
     fn listen(&self, waiting: &Receiver<Signal>) -> Result<()> {
         let manager = Manager::RequestAsync()?.join()?;
         let signals = self.signals.clone();
@@ -154,6 +165,7 @@ impl Listener {
                 match signal {
                     Signal::Sessions => sessions = self.watch_sessions(&manager)?,
                     Signal::Song => {}
+                    Signal::Stop => return Ok(()),
                     Signal::Press(button) => {
                         if let Some(session) = &current {
                             // The app may refuse; the bar keeps showing what really plays.

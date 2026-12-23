@@ -8,6 +8,7 @@ use windows::core::{PCWSTR, Result, w};
 
 use crate::accent::{self, Accent};
 use crate::layout::{Layout, Measured};
+use crate::parts::{Part, Parts};
 use crate::recovery::Original;
 
 pub fn window_rect(h: HWND) -> RECT {
@@ -47,6 +48,11 @@ fn move_to(h: HWND, x: i32, y: i32) {
         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS | SWP_NOSENDCHANGING;
     // Fails only if Explorer just closed the window; the next sync finds the new one.
     unsafe { _ = SetWindowPos(h, None, x, y, 0, 0, flags) };
+}
+
+/// The Windows clock only makes way for ours, so there is always one to look at.
+pub fn replaces_clock(parts: Parts) -> bool {
+    parts.shows(Part::Clock)
 }
 
 pub struct Taskbar {
@@ -119,17 +125,24 @@ impl Taskbar {
         parts
     }
 
-    pub fn measure(&self, icons_width: i32) -> Measured {
+    /// `parts` decides whether the clock takes up room and whether the tray gets a pill.
+    pub fn measure(&self, icons_width: i32, parts: Parts) -> Measured {
         let bar = window_rect(self.window);
         let tray = window_rect(self.tray);
-        let shown: i32 = self.before_clock().iter().map(|h| width(*h)).sum();
-        let tray_left = self.clock_right().map_or(tray.left, |right| right - shown);
+        let tray_left = match self.clock_right() {
+            Some(right) if replaces_clock(parts) => {
+                let shown: i32 = self.before_clock().iter().map(|h| width(*h)).sum();
+                right - shown
+            }
+            _ => tray.left,
+        };
         Measured {
             bar_width: bar.right - bar.left,
             bar_height: bar.bottom - bar.top,
             buttons_width: self.buttons().iter().map(|h| width(*h)).sum(),
             icons_width,
             tray_left: tray_left - bar.left,
+            has_tray_pill: parts.shows(Part::TrayPill),
             dpi: unsafe { GetDpiForWindow(self.window) } as i32,
         }
     }

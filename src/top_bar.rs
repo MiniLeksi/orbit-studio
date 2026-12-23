@@ -14,6 +14,7 @@ use crate::clock::Clock;
 use crate::layout::Pill;
 use crate::look::{Color, Look};
 use crate::media::{Button, Media, Song};
+use crate::parts::{Part, Parts};
 use crate::surface::Surface;
 use crate::system_load::{Load, LoadMeter};
 
@@ -25,13 +26,15 @@ const SYMBOL_SIZE: i32 = 11;
 
 #[derive(Clone, PartialEq, Debug)]
 struct Content {
-    app: String,
+    /// Like the other texts: `None` when switched off.
+    app: Option<String>,
     song: Option<Song>,
     /// The button under the mouse.
     hovered: Option<Button>,
-    /// `None` until the first measurement.
-    load: Option<Load>,
-    clock: String,
+    /// Empty until the first measurement, but the room is already kept.
+    cpu: Option<String>,
+    memory: Option<String>,
+    clock: Option<String>,
     ground: Ground,
 }
 
@@ -48,7 +51,8 @@ pub struct TopBar {
     surface: Surface,
     active_app: ActiveApp,
     clock: Clock,
-    media: Media,
+    /// Runs only while the music is switched on.
+    media: Option<Media>,
     hovered: Option<Button>,
     /// Where the music was drawn last, to know what a click hits.
     music: Option<MusicSlots>,
@@ -67,7 +71,7 @@ impl TopBar {
             surface: Surface::create(w!("Orbit Studio top bar"), Some(owner))?,
             active_app: ActiveApp::new(),
             clock: Clock::new(),
-            media: Media::start(owner),
+            media: None,
             hovered: None,
             music: None,
             load_meter: LoadMeter::new(),
@@ -88,14 +92,21 @@ impl TopBar {
     pub fn reserve(&mut self) {
         if !self.is_reserved {
             self.is_reserved = self.appbar(ABM_NEW, RECT::default()).0 != 0;
+            // Whatever we had before, a new registration starts without any space.
+            self.area = RECT::default();
             self.claim_area();
         }
     }
 
-    /// A new Explorer knows nothing about our space.
-    pub fn explorer_restarted(&mut self) {
-        self.is_reserved = false;
-        self.reserve();
+    /// Gives the space back. Also right after Explorer announces itself: a new one knows nothing
+    /// about our space, but it sends the same message without having restarted, and then the old
+    /// registration would block a new one.
+    pub fn release(&mut self) {
+        self.surface.hide();
+        if self.is_reserved {
+            self.appbar(ABM_REMOVE, RECT::default());
+            self.is_reserved = false;
+        }
     }
 
     /// Also called when the screen or another bar changed.
@@ -143,9 +154,9 @@ impl TopBar {
         let usable = hit.filter(|b| song.is_some_and(|s| s.allows(*b)));
         self.hovered = usable.filter(|_| message != WM_MOUSELEAVE);
         if message == WM_LBUTTONUP
-            && let Some(button) = usable
+            && let (Some(button), Some(media)) = (usable, &self.media)
         {
-            self.media.press(button);
+            media.press(button);
         }
     }
 
@@ -155,13 +166,29 @@ impl TopBar {
     }
 
     /// Redraws only when something visible changed.
-    pub fn show(&mut self, look: Look) -> Result<()> {
+    pub fn show(&mut self, look: Look, parts: Parts) -> Result<()> {
+        if !parts.shows(Part::Music) {
+            self.media = None;
+        } else if self.media.is_none() {
+            self.media = Some(Media::start(self.owner));
+        }
+        let percent = |part: Part, value: fn(&Load) -> u8| {
+            let text = |load| format!("{} {}%", part.label(), value(load));
+            let measured = self.load.as_ref().map(text);
+            parts.shows(part).then(|| measured.unwrap_or_default())
+        };
+        let (cpu, memory) = (
+            percent(Part::Cpu, |load| load.cpu),
+            percent(Part::Memory, |load| load.memory),
+        );
+        let app_name = parts.shows(Part::AppName);
         let content = Content {
-            app: self.active_app.name().to_owned(),
-            song: self.media.song(),
+            app: app_name.then(|| self.active_app.name().to_owned()),
+            song: self.media.as_ref().and_then(Media::song),
             hovered: self.hovered,
-            load: self.load,
-            clock: self.clock.text(),
+            cpu,
+            memory,
+            clock: parts.shows(Part::Clock).then(|| self.clock.text()),
             ground: Ground {
                 look,
                 area: self.area,
@@ -189,30 +216,26 @@ impl TopBar {
 
         let font_size = FONT_SIZE * dpi / 96;
         let (bold, normal) = (Font::new(font_size, true), Font::new(font_size, false));
-        let (cpu, memory) = content.load.map_or_else(Default::default, |load| {
-            (
-                format!("CPU {}%", load.cpu),
-                format!("Memory {}%", load.memory),
-            )
-        });
         let widths = Widths {
             bar: canvas.width,
-            app: bold.width(&content.app),
+            app: content.app.as_ref().map(|t| bold.width(t)),
             song: content.song.as_ref().map(|s| normal.width(&s.text())),
             // Room for the widest number, so nothing moves when the numbers change.
-            cpu: normal.width("CPU 100%"),
-            memory: normal.width("Memory 100%"),
-            clock: normal.width(&content.clock),
+            cpu: content.cpu.as_ref().map(|_| normal.width("CPU 100%")),
+            memory: content.memory.as_ref().map(|_| normal.width("Memory 100%")),
+            clock: content.clock.as_ref().map(|t| normal.width(t)),
         };
         let slots = arrange(widths, dpi);
         let color = text_color(look.color);
         for (text, font, slot) in [
             (&content.app, &bold, slots.app),
-            (&cpu, &normal, slots.cpu),
-            (&memory, &normal, slots.memory),
+            (&content.cpu, &normal, slots.cpu),
+            (&content.memory, &normal, slots.memory),
             (&content.clock, &normal, slots.clock),
         ] {
-            canvas.text(text, font, slot.x, slot.width, color)?;
+            if let (Some(text), Some(slot)) = (text, slot) {
+                canvas.text(text, font, slot.x, slot.width, color)?;
+            }
         }
         if let (Some(song), Some(music)) = (&content.song, &slots.music) {
             let place = music.text;
@@ -299,21 +322,19 @@ fn draw_buttons(
 
 impl Drop for TopBar {
     fn drop(&mut self) {
-        if self.is_reserved {
-            self.appbar(ABM_REMOVE, RECT::default());
-        }
+        self.release();
     }
 }
 
+/// `None` for a part that isn't shown.
 #[derive(Clone, Copy)]
 struct Widths {
     bar: i32,
-    app: i32,
-    /// `None` while nothing plays.
+    app: Option<i32>,
     song: Option<i32>,
-    cpu: i32,
-    memory: i32,
-    clock: i32,
+    cpu: Option<i32>,
+    memory: Option<i32>,
+    clock: Option<i32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -324,11 +345,11 @@ struct Slot {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Slots {
-    app: Slot,
+    app: Option<Slot>,
     music: Option<MusicSlots>,
-    cpu: Slot,
-    memory: Slot,
-    clock: Slot,
+    cpu: Option<Slot>,
+    memory: Option<Slot>,
+    clock: Option<Slot>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -350,23 +371,32 @@ impl MusicSlots {
 fn arrange(widths: Widths, dpi: i32) -> Slots {
     let px = |v: i32| v * dpi / 96;
     let (margin, gap) = (px(14), px(20));
-    let before = |right: i32, width: i32| Slot {
-        x: right - width,
-        width,
+    // Where the next part from the right may end.
+    let mut to = widths.bar - margin;
+    let mut from_right = |width: Option<i32>| {
+        width.map(|width| {
+            let slot = Slot {
+                x: to - width,
+                width,
+            };
+            to = slot.x - gap;
+            slot
+        })
     };
-    let clock = before(widths.bar - margin, widths.clock);
-    let memory = before(clock.x - gap, widths.memory);
-    let cpu = before(memory.x - gap, widths.cpu);
+    let clock = from_right(widths.clock);
+    let memory = from_right(widths.memory);
+    let cpu = from_right(widths.cpu);
+
     let limit = if widths.song.is_some() {
         widths.bar / 4
     } else {
-        cpu.x - gap - margin
+        to - margin
     };
-    let app = Slot {
+    let app = widths.app.map(|width| Slot {
         x: margin,
-        width: widths.app.min(limit).max(0),
-    };
-    let (from, to) = (app.x + app.width + gap, cpu.x - gap);
+        width: width.min(limit).max(0),
+    });
+    let from = app.map_or(margin, |app| app.x + app.width + gap);
     let music = widths
         .song
         .and_then(|song| arrange_music(widths.bar, from, to, song, dpi));
@@ -418,37 +448,67 @@ mod tests {
     fn widths(bar: i32, app: i32, song: Option<i32>) -> Widths {
         Widths {
             bar,
-            app,
+            app: Some(app),
             song,
-            cpu: 60,
-            memory: 90,
-            clock: 130,
+            cpu: Some(60),
+            memory: Some(90),
+            clock: Some(130),
         }
     }
 
+    fn assert_valid(widths: Widths, dpi: i32) {
+        let slots = arrange(widths, dpi);
+        let mut order: Vec<Slot> = slots.app.into_iter().collect();
+        if let Some(music) = slots.music {
+            order.extend(music.buttons);
+            order.push(music.text);
+        }
+        order.extend([slots.cpu, slots.memory, slots.clock].into_iter().flatten());
+        for pair in order.windows(2) {
+            let end = pair[0].x + pair[0].width;
+            assert!(end <= pair[1].x, "{} {:?} at {dpi}", widths.bar, widths.app);
+        }
+        assert!(order.iter().all(|s| s.x > 0 && s.width >= 0));
+        assert!(order.iter().all(|s| s.x + s.width < widths.bar));
+    }
+
     #[test]
-    fn parts_never_overlap_or_leave_the_bar() {
-        for dpi in [96, 120, 144] {
-            for bar in [800, 1280, 2560] {
+    fn every_switch_combination_gives_a_valid_layout() {
+        for parts in Parts::every_combination() {
+            for (dpi, bar) in [(96, 800), (96, 2560), (120, 1280), (144, 800), (144, 2560)] {
                 for app in [0, 80, 400, 5000] {
                     for song in [None, Some(10), Some(200), Some(5000)] {
-                        let slots = arrange(widths(bar, app, song), dpi);
-                        let mut order = vec![slots.app];
-                        if let Some(music) = slots.music {
-                            order.extend(music.buttons);
-                            order.push(music.text);
-                        }
-                        order.extend([slots.cpu, slots.memory, slots.clock]);
-                        for pair in order.windows(2) {
-                            let end = pair[0].x + pair[0].width;
-                            assert!(end <= pair[1].x, "{bar} {app} {song:?} at {dpi}");
-                        }
-                        assert!(slots.app.width <= app);
-                        assert!(slots.clock.x + slots.clock.width < bar);
+                        let all = widths(bar, app, song);
+                        let only =
+                            |part: Part, width: Option<i32>| width.filter(|_| parts.shows(part));
+                        let shown = Widths {
+                            bar,
+                            app: only(Part::AppName, all.app),
+                            song: only(Part::Music, all.song),
+                            cpu: only(Part::Cpu, all.cpu),
+                            memory: only(Part::Memory, all.memory),
+                            clock: only(Part::Clock, all.clock),
+                        };
+                        assert_valid(shown, dpi);
+                        let slots = arrange(shown, dpi);
+                        assert_eq!(slots.cpu.is_some(), parts.shows(Part::Cpu));
+                        assert_eq!(slots.clock.is_some(), parts.shows(Part::Clock));
+                        assert!(slots.music.is_none() || parts.shows(Part::Music));
                     }
                 }
             }
         }
+    }
+
+    #[test]
+    fn parts_move_up_to_the_right_edge_when_others_are_off() {
+        let all = arrange(widths(2560, 100, None), 96);
+        let without_clock = Widths {
+            clock: None,
+            ..widths(2560, 100, None)
+        };
+        let end = |slot: Option<Slot>| slot.map(|s| s.x + s.width);
+        assert_eq!(end(arrange(without_clock, 96).memory), end(all.clock));
     }
 
     #[test]

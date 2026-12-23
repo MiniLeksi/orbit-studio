@@ -15,6 +15,7 @@ last three move to `docs/changelog/vX.Y.md`.
 - **bar:** top bar with app name, date and clock ([I-001](intents/I-001-bar-dock-tray/plan.md))
 - **bar:** CPU and memory ([I-001](intents/I-001-bar-dock-tray/plan.md))
 - **bar:** current song with previous, play/pause and next ([I-001](intents/I-001-bar-dock-tray/plan.md))
+- **app:** on/off switch for each part ([I-001](intents/I-001-bar-dock-tray/plan.md))
 ### Changed
 ### Fixed
 ### Removed

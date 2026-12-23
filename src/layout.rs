@@ -17,6 +17,7 @@ pub struct Measured {
     pub buttons_width: i32,
     pub icons_width: i32,
     pub tray_left: i32,
+    pub has_tray_pill: bool,
     pub dpi: i32,
 }
 
@@ -25,7 +26,8 @@ pub struct Layout {
     pub dock_x: i32,
     /// Lifts the icons so the "app is open" lines at their bottom edge stay inside the pill.
     pub dock_y: i32,
-    pub pills: [Pill; 2],
+    /// The dock, and the tray pill unless it is switched off.
+    pub pills: Vec<Pill>,
     pub radius: i32,
 }
 
@@ -53,10 +55,14 @@ pub fn arrange(m: Measured) -> Layout {
         right: (dock_x + content).min(dock_limit) + pad,
         bottom,
     };
+    let mut pills = vec![dock];
+    if m.has_tray_pill {
+        pills.push(tray);
+    }
     Layout {
         dock_x,
         dock_y: -lift,
-        pills: [dock, tray],
+        pills,
         radius: px(12),
     }
 }
@@ -85,6 +91,7 @@ mod tests {
             buttons_width: s(144),
             icons_width: icons * s(48),
             tray_left: 2560 - s(200),
+            has_tray_pill: true,
             dpi: 96 * scale_percent / 100,
         }
     }
@@ -106,13 +113,29 @@ mod tests {
         for scale in [100, 125, 150] {
             for icons in 0..80 {
                 let m = measured(icons, scale);
-                let [dock, tray] = arrange(m).pills;
+                let pills = arrange(m).pills;
+                let [dock, tray] = pills[..] else {
+                    panic!("two pills expected")
+                };
                 assert!(dock.left >= 0, "{icons} at {scale}%");
                 assert!(dock.right < tray.left, "{icons} at {scale}%");
                 assert!(dock.left < dock.right);
                 assert!(tray.right < m.bar_width);
                 assert!(dock.top >= 0 && dock.bottom < m.bar_height);
             }
+        }
+    }
+
+    #[test]
+    fn dock_stays_in_place_without_the_tray_pill() {
+        for icons in [0, 1, 12, 60] {
+            let with = arrange(measured(icons, 125));
+            let without = arrange(Measured {
+                has_tray_pill: false,
+                ..measured(icons, 125)
+            });
+            assert_eq!(without.dock_x, with.dock_x);
+            assert_eq!(without.pills, with.pills[..1]);
         }
     }
 

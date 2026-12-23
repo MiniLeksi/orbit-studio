@@ -262,6 +262,7 @@ mod tests {
             buttons_width: 180,
             icons_width: 120,
             tray_left: 700,
+            has_tray_pill: true,
             dpi: 120,
         });
         for style in Style::ALL {
