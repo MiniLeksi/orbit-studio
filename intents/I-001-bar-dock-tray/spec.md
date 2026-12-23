@@ -51,3 +51,5 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - After a crash the reserved strip at the top stays empty until the program starts again.
 - Date words follow the display language of Windows; the time follows the user's regional format.
 - CPU and memory update every 2 seconds. CPU is the busy share of all cores together.
+- Music: an app that is playing wins; otherwise the app Windows considers current is shown, also while paused, so play can be pressed.
+- The song is read again 0.3 seconds after each change and every 5 seconds. The play/pause symbol was wrong once in about 30 presses before this; the cause was never caught, so this is a safeguard and not a proven fix.

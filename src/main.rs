@@ -9,6 +9,7 @@ mod clock;
 mod icon_meter;
 mod layout;
 mod look;
+mod media;
 mod menu;
 mod opacity_slider;
 mod recovery;

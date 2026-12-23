@@ -5,8 +5,8 @@
 
 ## Now
 - **Active:** intents/I-001-bar-dock-tray
-- **Stage:** build (T-1 to T-7 done)
-- **Next step:** T-8, music in the top bar; the owner installs and tries the current version
+- **Stage:** build (T-1 to T-8 done)
+- **Next step:** T-9, a switch for each part and the one-hour measurement; the owner installs and tries the current version
 
 ## Recently changed
 - [I-001 intent](intents/I-001-bar-dock-tray/intent.md), [I-001 spec](intents/I-001-bar-dock-tray/spec.md), [I-001 plan](intents/I-001-bar-dock-tray/plan.md)
@@ -18,4 +18,4 @@
 - NiceTaskbar must have its own startup turned off, or Orbit Studio refuses to start at sign-in.
 
 ## Stopped at
-2026-12-23: the top bar shows app name, CPU, memory, date and clock.
+2026-12-23: the top bar shows app name, music, CPU, memory, date and clock.

@@ -39,7 +39,7 @@ impl Color {
     }
 
     /// Moves towards `other`; 0 stays, 100 arrives.
-    fn mix(self, other: Self, percent: u32) -> Self {
+    pub fn mix(self, other: Self, percent: u32) -> Self {
         let blend = |a: u8, b: u8| {
             ((u32::from(a) * (100 - percent) + u32::from(b) * percent + 50) / 100) as u8
         };

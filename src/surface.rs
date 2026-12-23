@@ -4,6 +4,8 @@
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result, w};
 
@@ -18,8 +20,33 @@ pub struct Surface {
     is_shown: bool,
 }
 
+/// Sent to the owner when the mouse does something on a clickable surface: WPARAM is the
+/// original message, LPARAM the position.
+pub const MOUSE: u32 = WM_APP + 8;
+
 unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
-    unsafe { DefWindowProcW(h, m, w, l) }
+    match m {
+        WM_MOUSEMOVE | WM_LBUTTONUP | WM_MOUSELEAVE => unsafe {
+            if m == WM_MOUSEMOVE {
+                // Windows reports leaving only when asked, and only once.
+                _ = TrackMouseEvent(&mut TRACKMOUSEEVENT {
+                    cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: h,
+                    dwHoverTime: 0,
+                });
+            }
+            let owner = GetWindowLongPtrW(h, GWLP_USERDATA);
+            if owner != 0 {
+                let what = WPARAM(m as usize);
+                _ = PostMessageW(Some(HWND(owner as *mut _)), MOUSE, what, l);
+            }
+            LRESULT(0)
+        },
+        // A click must not take the focus away from the app the user is in.
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        _ => unsafe { DefWindowProcW(h, m, w, l) },
+    }
 }
 
 fn create_window(class: PCWSTR, title: PCWSTR, style: WINDOW_EX_STYLE) -> Result<HWND> {
@@ -31,6 +58,7 @@ fn create_window(class: PCWSTR, title: PCWSTR, style: WINDOW_EX_STYLE) -> Result
             hInstance: instance,
             // Black counts as see-through where Windows draws an effect.
             hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
             lpszClassName: class,
             ..Default::default()
         });
@@ -52,15 +80,19 @@ fn create_window(class: PCWSTR, title: PCWSTR, style: WINDOW_EX_STYLE) -> Result
 }
 
 impl Surface {
-    /// `passes_clicks` lets the mouse reach whatever is behind.
-    pub fn create(title: PCWSTR, passes_clicks: bool) -> Result<Self> {
-        let clicks = if passes_clicks {
-            WS_EX_TRANSPARENT
-        } else {
+    /// Without a `mouse_owner` the mouse reaches whatever is behind the surface.
+    pub fn create(title: PCWSTR, mouse_owner: Option<HWND>) -> Result<Self> {
+        let clicks = if mouse_owner.is_some() {
             WINDOW_EX_STYLE(0)
+        } else {
+            WS_EX_TRANSPARENT
         };
+        let paint = create_window(w!("OrbitStudioSurface"), title, WS_EX_LAYERED | clicks)?;
+        if let Some(owner) = mouse_owner {
+            unsafe { SetWindowLongPtrW(paint, GWLP_USERDATA, owner.0 as isize) };
+        }
         Ok(Self {
-            paint: create_window(w!("OrbitStudioSurface"), title, WS_EX_LAYERED | clicks)?,
+            paint,
             blur: create_window(w!("OrbitStudioBlur"), title, WINDOW_EX_STYLE(0))?,
             is_blurred: false,
             is_shown: false,

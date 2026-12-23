@@ -2,7 +2,7 @@
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::core::{Result, w};
+use windows::core::{PCWSTR, Result, w};
 
 use crate::layout::{Pill, coverage};
 use crate::look::{Color, Look, Style};
@@ -91,6 +91,18 @@ impl Canvas {
         }
     }
 
+    /// Tints a rounded area, as strongly as `percent` says.
+    pub fn highlight(&mut self, area: &Pill, radius: i32, color: Color, percent: u8) {
+        let mut mask = vec![0u8; self.pixels.len()];
+        for y in area.top.max(0)..area.bottom.min(self.height) {
+            for x in area.left.max(0)..area.right.min(self.width) {
+                let inside = coverage(area, radius as f32, x as f32 + 0.5, y as f32 + 0.5);
+                mask[(y * self.width + x) as usize] = (inside * f32::from(percent) * 2.55) as u8;
+            }
+        }
+        self.blend(&mask, 0, self.width, color);
+    }
+
     /// Draws one line of text, centered from top to bottom and shortened with "..." if it is
     /// wider than `width`.
     pub fn text(
@@ -120,6 +132,15 @@ pub struct Font(HFONT);
 impl Font {
     pub fn new(size: i32, bold: bool) -> Self {
         let weight = if bold { FW_SEMIBOLD } else { FW_NORMAL };
+        Self::create(w!("Segoe UI"), size, weight)
+    }
+
+    /// The symbols Windows 10 uses itself, such as play and pause.
+    pub fn symbols(size: i32) -> Self {
+        Self::create(w!("Segoe MDL2 Assets"), size, FW_NORMAL)
+    }
+
+    fn create(face: PCWSTR, size: i32, weight: FONT_WEIGHT) -> Self {
         // ClearType colors the edges, which can't be blended over something see-through.
         Self(unsafe {
             CreateFontW(
@@ -136,7 +157,7 @@ impl Font {
                 CLIP_DEFAULT_PRECIS,
                 ANTIALIASED_QUALITY,
                 0,
-                w!("Segoe UI"),
+                face,
             )
         })
     }

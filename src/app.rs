@@ -14,12 +14,14 @@ use crate::backdrop::Backdrop;
 use crate::clock;
 use crate::icon_meter::IconMeter;
 use crate::layout::{self, Layout};
+use crate::media;
 use crate::menu::{self, Command};
 use crate::opacity_slider;
 use crate::recovery;
 use crate::screen::{self, DockState};
 use crate::settings::{self, Settings};
 use crate::startup::Startup;
+use crate::surface;
 use crate::taskbar::{Taskbar, set_auto_hide, window_rect};
 use crate::top_bar::{self, TopBar};
 use crate::tray_icon::{self, TrayIcon};
@@ -449,6 +451,17 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         }
         top_bar::MESSAGE if w.0 as u32 == ABN_POSCHANGED => {
             with_app(App::screen_changed);
+        }
+        media::MESSAGE => {
+            with_app(App::show_top_bar);
+        }
+        surface::MOUSE => {
+            // The low half of LPARAM is the horizontal position, which can be negative.
+            let x = i32::from(l.0 as i16);
+            with_app(|app| {
+                app.top_bar.mouse(w.0 as u32, x);
+                app.show_top_bar();
+            });
         }
         tray_icon::MESSAGE if matches!(l.0 as u32, WM_RBUTTONUP | WM_LBUTTONUP) => {
             open_menu(h);

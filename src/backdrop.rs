@@ -18,7 +18,7 @@ pub struct Backdrop {
 impl Backdrop {
     pub fn create(look: Look) -> Result<Self> {
         Ok(Self {
-            surface: Surface::create(w!("Orbit Studio dock"), true)?,
+            surface: Surface::create(w!("Orbit Studio dock"), None)?,
             look,
             drawn: None,
             position: POINT::default(),
