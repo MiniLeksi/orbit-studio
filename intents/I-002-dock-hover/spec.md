@@ -41,7 +41,10 @@ status: approved
 - One frame takes 1.0 ms. A sweep without a pause costs 18% of one core, 1.5% of the whole processor here, and about as much again in Explorer.
 - Mouse away from the dock: 0 ms of CPU time in 12 seconds. The effect on its own used at most 5.2 MB.
 - A white window opened behind the see-through dock shows a dark square around the enlarged icon for up to a quarter of a second, until the background is corrected.
-- Left clicks reach the real icon: a test window reacted the same with and without the effect.
+- Left clicks reach the real icon: a test window reacted the same with and without the effect. A right-click opens the icon's menu.
+- Fullscreen app: the effect stops within 16 ms and is back 0.2 s after the app closes.
+- The switch in the menu stops and starts the effect at once and is remembered.
+- The whole program with the effect: 21.7 MB, and 0 ms of CPU time in 10 seconds with the mouse away.
 - In two of 21 runs with that white window the effect hid for a third of a second and came back by itself. The length fits the pause after another window covers an icon; which window is not known. It never happened while logging.
 
 ## Flagged concerns
