@@ -16,6 +16,7 @@ last three move to `docs/changelog/vX.Y.md`.
 - **bar:** CPU and memory ([I-001](intents/I-001-bar-dock-tray/plan.md))
 - **bar:** current song with previous, play/pause and next ([I-001](intents/I-001-bar-dock-tray/plan.md))
 - **app:** on/off switch for each part ([I-001](intents/I-001-bar-dock-tray/plan.md))
+- **dock:** the icon under the mouse grows, with an "Icon effect" switch ([I-002](intents/I-002-dock-hover/plan.md))
 ### Changed
 ### Fixed
 - **bar:** windows that a program puts at the very top of the screen move below the bar ([I-001](intents/I-001-bar-dock-tray/plan.md))

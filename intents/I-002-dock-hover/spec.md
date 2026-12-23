@@ -1,6 +1,6 @@
 ---
 intent: I-002
-status: draft
+status: approved
 ---
 # Spec: dock icons grow under the mouse
 
@@ -21,10 +21,13 @@ status: draft
 - Pictures and screen readings are taken on their own thread for all icons that are not enlarged, so the movement never waits and never reads itself back.
 - The reading thread checks the icons' places and whether another window covers the dock, before and after each reading. If anything differs, the reading is thrown away.
 - When the dock slides, its icons move or something covers it, the enlarged icon disappears at once. It returns 60 ms after the last movement, or 300 ms after the dock is uncovered, because the pill needs that long to come back.
+- What is behind the enlarged icon can change, for example when a click opens a window. Its new background is then estimated from the pixels right beside the button, which our picture doesn't cover. It counts once the icon is at full size and two readings agree.
+- The effect has its own thread, which exists only while the effect is on and no app is fullscreen. Nothing else in the program waits for it.
+- Buttons with a text label (taskbar set to never combine) are left alone: their icon isn't in the middle.
 - Icons are recognized by their app, not by their place, so the highlight an icon had before the mouse came is still known after a move.
 - Windows sometimes moves the taskbar in front of our window. The order is checked with every frame.
 
-## Prototype findings (2026-12-23, `prototypes/dock-hover`)
+## Prototype findings (2026-12-23, prototype deleted afterwards)
 - 130% is the right size.
 - The first version showed ghosts, squares and flicker. The causes: our window stayed behind once the taskbar came to the front, the small cover didn't match the fading square, and every new icon waited for a screen reading. The current version showed none of these in a sweep over all icons with the real mouse pointer, also with the dock sliding in and the taskbar pushed to the front on purpose.
 - The taskbar also came to the front by itself once while the mouse rested on an icon; the effect was back in front 5 ms later.
@@ -33,6 +36,13 @@ status: draft
 - About 12% of one core while sweeping without a pause, about 1% of the whole processor here.
 - Windows 10 refuses to hide a see-through window from screen readings. A video behind a see-through dock would therefore stand still behind the enlarged icon.
 
+## Results (2026-12-23, real mouse pointer on the real dock, 180 Hz)
+- Half of the frames come within 5.6 ms of each other and 95% within 6.0 ms, which is every screen refresh.
+- One frame takes 1.0 ms. A sweep without a pause costs 18% of one core, 1.5% of the whole processor here, and about as much again in Explorer.
+- Mouse away from the dock: 0 ms of CPU time in 12 seconds. The effect on its own used at most 5.2 MB.
+- A white window opened behind the see-through dock shows a dark square around the enlarged icon for up to a quarter of a second, until the background is corrected.
+- In one of nine runs the effect hid for a third of a second without a known cause, and came back by itself.
+
 ## Flagged concerns
 1. Windows sends no event when the mouse reaches the dock, so its position has to be asked for (R-7).
-2. If only the window behind a see-through dock changes, the background of the icon that is enlarged at that moment stays old until the mouse leaves it. Orbit Studio already hears about window changes and can use them to refresh.
+2. The estimated background of an enlarged icon is a smooth blend from left to right; sharp text behind a see-through dock looks smeared there until the mouse leaves.

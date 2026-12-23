@@ -84,7 +84,7 @@ impl Taskbar {
     }
 
     /// Start, search and task view, in display order. Search and task view can be turned off.
-    fn buttons(&self) -> Vec<HWND> {
+    pub fn buttons(&self) -> Vec<HWND> {
         let mut rest = vec![];
         let mut previous = None;
         while let Ok(h) = unsafe {

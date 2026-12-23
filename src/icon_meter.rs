@@ -1,6 +1,8 @@
 //! Measures how wide the dock's icons are. This is the one question that makes us wait for
 //! Explorer, which answers nothing while the taskbar slides, so it has its own thread.
 
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use windows::Win32::Foundation::*;
@@ -30,34 +32,96 @@ impl IconMeter {
 }
 
 fn answer_requests(waiting: &Receiver<isize>, owner: isize, message: u32) {
-    let automation: Result<IUIAutomation> = unsafe {
-        _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)
+    let Ok(finder) = IconFinder::new() else {
+        return;
     };
-    let Ok(automation) = automation else { return };
     while let Ok(first) = waiting.recv() {
         // Requests that piled up during a slide need only one answer.
         let list = waiting.try_iter().last().unwrap_or(first);
-        if let Ok(width) = icons_width(&automation, HWND(list as *mut _)) {
-            let answer = WPARAM(width as usize);
+        if let Ok(icons) = finder.icons(HWND(list as *mut _)) {
+            let answer = WPARAM(total_width(&icons) as usize);
             unsafe { _ = PostMessageW(Some(HWND(owner as *mut _)), message, answer, LPARAM(0)) };
         }
     }
 }
 
 /// The icon list window is always as wide as the bar, so the icons themselves are measured.
-fn icons_width(automation: &IUIAutomation, icon_list: HWND) -> Result<i32> {
-    unsafe {
-        let list = automation.ElementFromHandle(icon_list)?;
-        let icons = list.FindAll(TreeScope_Children, &automation.CreateTrueCondition()?)?;
-        let mut span: Option<(i32, i32)> = None;
-        for i in 0..icons.Length()? {
-            let r = icons.GetElement(i)?.CurrentBoundingRectangle()?;
-            if r.right > r.left {
-                let (left, right) = span.unwrap_or((r.left, r.right));
-                span = Some((left.min(r.left), right.max(r.right)));
+fn total_width(icons: &[(u64, RECT)]) -> i32 {
+    let left = icons.iter().map(|(_, r)| r.left).min();
+    let right = icons.iter().map(|(_, r)| r.right).max();
+    right.unwrap_or(0) - left.unwrap_or(0)
+}
+
+/// Asks Explorer where the app icons are. Belongs to the thread that created it.
+pub struct IconFinder {
+    automation: IUIAutomation,
+    everything: IUIAutomationCondition,
+    /// Fetches these for all icons at once, instead of asking for each one.
+    details: IUIAutomationCacheRequest,
+}
+
+impl IconFinder {
+    pub fn new() -> Result<Self> {
+        unsafe {
+            _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)?;
+            let details = automation.CreateCacheRequest()?;
+            details.AddProperty(UIA_BoundingRectanglePropertyId)?;
+            details.AddProperty(UIA_AutomationIdPropertyId)?;
+            Ok(Self {
+                everything: automation.CreateTrueCondition()?,
+                automation,
+                details,
+            })
+        }
+    }
+
+    /// Every icon on the screen, with a number that stays the same when the icon moves.
+    pub fn icons(&self, icon_list: HWND) -> Result<Vec<(u64, RECT)>> {
+        let mut found = vec![];
+        // An app can have several icons if the user told Windows not to combine them.
+        let mut seen: HashMap<Vec<u16>, u32> = HashMap::new();
+        unsafe {
+            let list = self.automation.ElementFromHandle(icon_list)?;
+            let icons =
+                list.FindAllBuildCache(TreeScope_Children, &self.everything, &self.details)?;
+            for i in 0..icons.Length()? {
+                let icon = icons.GetElement(i)?;
+                let place = icon.CachedBoundingRectangle()?;
+                if place.right <= place.left {
+                    continue;
+                }
+                let app = icon.CachedAutomationId()?.to_vec();
+                let mut id = DefaultHasher::new();
+                app.hash(&mut id);
+                let count = seen.entry(app).or_default();
+                count.hash(&mut id);
+                *count += 1;
+                found.push((id.finish(), place));
             }
         }
-        Ok(span.map_or(0, |(left, right)| right - left))
+        Ok(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn width_spans_from_the_first_to_the_last_icon() {
+        let icon = |left, right| {
+            (
+                0,
+                RECT {
+                    left,
+                    right,
+                    ..Default::default()
+                },
+            )
+        };
+        assert_eq!(total_width(&[]), 0);
+        assert_eq!(total_width(&[icon(-20, 30)]), 50);
+        assert_eq!(total_width(&[icon(162, 224), icon(100, 162)]), 124);
     }
 }

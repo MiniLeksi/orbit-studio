@@ -12,6 +12,7 @@ use windows::core::{Result, w};
 
 use crate::backdrop::Backdrop;
 use crate::clock;
+use crate::dock_hover::DockHover;
 use crate::icon_meter::IconMeter;
 use crate::layout::{self, Layout};
 use crate::make_room::MakeRoom;
@@ -70,6 +71,8 @@ struct App {
     /// Size changes of the window in front; following every window would be costly.
     front_events: Option<(HWND, EventHook)>,
     backdrop: Backdrop,
+    /// Exists only while the effect can show.
+    dock_hover: Option<DockHover>,
     top_bar: TopBar,
     make_room: MakeRoom,
     tray_icon: TrayIcon,
@@ -110,6 +113,7 @@ impl App {
             ],
             front_events: None,
             backdrop: Backdrop::create(settings.look)?,
+            dock_hover: None,
             top_bar: TopBar::create(window)?,
             make_room: MakeRoom::default(),
             settings,
@@ -152,6 +156,7 @@ impl App {
         if original.is_none() && self.taskbar.is_none() {
             return;
         }
+        self.dock_hover = None;
         self.backdrop.hide();
         self.taskbar_events = None;
         if let Some(taskbar) = self.taskbar.take().or_else(|| Taskbar::find().ok()) {
@@ -203,8 +208,20 @@ impl App {
             self.dock = dock;
             self.sync();
         }
+        self.follow_mouse();
         self.show_top_bar();
         self.make_room();
+    }
+
+    /// Starts or stops the icon effect, whichever fits the moment.
+    fn follow_mouse(&mut self) {
+        let is_wanted =
+            self.settings.parts.shows(Part::IconEffect) && self.dock != DockState::Covered;
+        let taskbar = self.taskbar.as_ref().filter(|_| is_wanted);
+        let bar = taskbar.map(|t| t.window);
+        if self.dock_hover.as_ref().map(|hover| hover.bar) != bar {
+            self.dock_hover = bar.map(DockHover::start);
+        }
     }
 
     /// Not while an app is fullscreen: the bar is hidden then and covers nothing.

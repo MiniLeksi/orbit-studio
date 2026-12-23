@@ -49,7 +49,7 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     }
 }
 
-fn create_window(class: PCWSTR, title: PCWSTR, style: WINDOW_EX_STYLE) -> Result<HWND> {
+pub fn create_window(class: PCWSTR, title: PCWSTR, style: WINDOW_EX_STYLE) -> Result<HWND> {
     let style = style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();

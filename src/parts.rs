@@ -9,12 +9,13 @@ pub enum Part {
     Memory,
     Clock,
     Dock,
+    IconEffect,
     TrayPill,
 }
 
 impl Part {
     /// In menu order: each group starts with the part the others belong to.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::TopBar,
         Self::AppName,
         Self::Music,
@@ -22,6 +23,7 @@ impl Part {
         Self::Memory,
         Self::Clock,
         Self::Dock,
+        Self::IconEffect,
         Self::TrayPill,
     ];
 
@@ -34,6 +36,7 @@ impl Part {
             Self::Memory => "Memory",
             Self::Clock => "Date and clock",
             Self::Dock => "Dock",
+            Self::IconEffect => "Icon effect",
             Self::TrayPill => "Tray pill",
         }
     }
@@ -48,6 +51,7 @@ impl Part {
             Self::Memory => "memory",
             Self::Clock => "clock",
             Self::Dock => "dock",
+            Self::IconEffect => "icon_effect",
             Self::TrayPill => "tray_pill",
         }
     }
@@ -56,7 +60,7 @@ impl Part {
     pub fn base(self) -> Option<Self> {
         match self {
             Self::TopBar | Self::Dock => None,
-            Self::TrayPill => Some(Self::Dock),
+            Self::IconEffect | Self::TrayPill => Some(Self::Dock),
             _ => Some(Self::TopBar),
         }
     }

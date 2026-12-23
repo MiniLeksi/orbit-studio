@@ -242,6 +242,68 @@ pub fn create_bitmap(width: i32, height: i32) -> Result<(HBITMAP, *mut u32)> {
     Ok((bitmap, bits.cast()))
 }
 
+/// A bitmap that is kept for many pictures of the same size, with a context Windows can draw on.
+pub struct Paper {
+    pub dc: HDC,
+    pub size: SIZE,
+    bitmap: HBITMAP,
+    previous: HGDIOBJ,
+    bits: *mut u32,
+}
+
+impl Paper {
+    pub fn new(width: i32, height: i32) -> Result<Self> {
+        let (bitmap, bits) = create_bitmap(width, height)?;
+        let dc = unsafe { CreateCompatibleDC(None) };
+        Ok(Self {
+            dc,
+            size: SIZE {
+                cx: width,
+                cy: height,
+            },
+            bitmap,
+            previous: unsafe { SelectObject(dc, bitmap.into()) },
+            bits,
+        })
+    }
+
+    /// `canvas` must have the size of the paper.
+    pub fn write(&mut self, canvas: &Canvas) {
+        self.pixels().copy_from_slice(&canvas.pixels);
+    }
+
+    pub fn read(&mut self) -> Canvas {
+        Canvas {
+            width: self.size.cx,
+            height: self.size.cy,
+            pixels: self.pixels().to_vec(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.pixels().fill(0);
+    }
+
+    fn pixels(&mut self) -> &mut [u32] {
+        let length = (self.size.cx * self.size.cy) as usize;
+        unsafe {
+            // Windows may still be drawing.
+            _ = GdiFlush();
+            std::slice::from_raw_parts_mut(self.bits, length)
+        }
+    }
+}
+
+impl Drop for Paper {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.previous);
+            _ = DeleteDC(self.dc);
+            _ = DeleteObject(self.bitmap.into());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
