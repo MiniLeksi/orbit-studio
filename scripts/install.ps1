@@ -13,5 +13,6 @@ $start = Join-Path ([Environment]::GetFolderPath('Programs')) 'Orbit Studio.lnk'
 $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($start)
 $shortcut.TargetPath = $program
 $shortcut.Save()
-Start-Process $program
+# Through Explorer, so closing this terminal does not end the program.
+explorer.exe $program
 "Installed in $folder and started. It is in the Start menu as Orbit Studio."

@@ -6,7 +6,7 @@
 ## Now
 - **Active:** intents/I-003-desktop-widgets (approved, built)
 - **Stage:** T-1 to T-5 are done and tested; T-6 waits for the owner's trial. Committed, not on GitHub yet
-- **Next step:** the owner installs it with `scripts/install.ps1` and tries it; then tick T-6, set I-003 to done and upload
+- **Next step:** the owner tries the installed version; then tick T-6, set I-003 to done and upload
 
 ## Recently changed
 - [I-003 spec](intents/I-003-desktop-widgets/spec.md), [I-003 plan](intents/I-003-desktop-widgets/plan.md)
