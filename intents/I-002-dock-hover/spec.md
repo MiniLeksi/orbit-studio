@@ -46,6 +46,7 @@ status: approved
 - The switch in the menu stops and starts the effect at once and is remembered.
 - The whole program with the effect: 21.7 MB, and 0 ms of CPU time in 10 seconds with the mouse away.
 - In two of 21 runs with that white window the effect hid for a third of a second and came back by itself. The length fits the pause after another window covers an icon; which window is not known. It never happened while logging.
+- The owner tried a real screenshot tool and dragging a file onto an icon in daily use: both looked normal.
 
 ## Flagged concerns
 1. Windows sends no event when the mouse reaches the dock, so its position has to be asked for (R-7).
