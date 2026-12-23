@@ -11,6 +11,7 @@ mod opacity_slider;
 mod recovery;
 mod screen;
 mod settings;
+mod startup;
 mod taskbar;
 mod tray_icon;
 

@@ -3,7 +3,8 @@
 Light Windows 10 top bar, floating dock and tray pill in one Rust program
 
 ## Getting started
-Exit NiceTaskbar first, then run `cargo run --release`. Quit from the planet icon in the tray.
+Exit NiceTaskbar first, then build with `cargo build --release` and install with
+`powershell -ExecutionPolicy Bypass -File scripts/install.ps1`. Quit from the planet icon in the tray.
 All checks: `powershell -ExecutionPolicy Bypass -File scripts/check.ps1`
 
 ## Documentation

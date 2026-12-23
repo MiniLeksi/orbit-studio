@@ -17,6 +17,7 @@ use crate::opacity_slider;
 use crate::recovery;
 use crate::screen::{self, DockState};
 use crate::settings::{self, Settings};
+use crate::startup::Startup;
 use crate::taskbar::{Taskbar, set_auto_hide, window_rect};
 use crate::tray_icon::{self, TrayIcon};
 
@@ -110,8 +111,18 @@ impl App {
             layout: None,
             bar_top: 0,
         };
-        app.take_over(Taskbar::find()?)?;
+        app.look_for_taskbar();
         Ok(app)
+    }
+
+    /// Right after signing in there may be no taskbar yet; the safety timer then tries again.
+    fn look_for_taskbar(&mut self) {
+        self.tray_icon.retry();
+        if self.taskbar.is_none()
+            && let Ok(taskbar) = Taskbar::find()
+        {
+            _ = self.take_over(taskbar);
+        }
     }
 
     fn take_over(&mut self, taskbar: Taskbar) -> Result<()> {
@@ -244,9 +255,8 @@ impl App {
 
     fn explorer_restarted(&mut self) {
         self.tray_icon.add();
-        if let Ok(taskbar) = Taskbar::find() {
-            _ = self.take_over(taskbar);
-        }
+        self.taskbar = None;
+        self.look_for_taskbar();
     }
 }
 
@@ -329,7 +339,9 @@ fn open_menu(window: HWND) {
     with_app(|app| settings = Some(app.settings.clone()));
     let Some(mut settings) = settings else { return };
     // The menu and the dialog keep handling messages, so the app must not be borrowed here.
-    let Ok(Some(command)) = menu::show(window, &settings) else {
+    let startup = Startup::for_this_program().ok();
+    let starts_with_windows = startup.as_ref().is_some_and(Startup::is_on);
+    let Ok(Some(command)) = menu::show(window, &settings, starts_with_windows) else {
         return;
     };
     match command {
@@ -345,6 +357,14 @@ fn open_menu(window: HWND) {
             return;
         }
         Command::SetWhenMaximized(choice) => settings.when_maximized = choice,
+        Command::SetStartWithWindows(on) => {
+            let changed = startup.map(|s| s.set(on));
+            if !matches!(changed, Some(Ok(()))) {
+                let text = w!("Windows didn't accept the startup setting. Try again.");
+                unsafe { MessageBoxW(Some(window), text, w!("Orbit Studio"), MB_ICONWARNING) };
+            }
+            return;
+        }
         Command::Exit => {
             unsafe { PostQuitMessage(0) };
             return;
@@ -374,6 +394,7 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             request(&SYNC_PENDING, SYNC);
         }
         WM_TIMER => {
+            with_app(App::look_for_taskbar);
             request(&WINDOWS_PENDING, WINDOWS_CHANGED);
             request(&SYNC_PENDING, SYNC);
         }

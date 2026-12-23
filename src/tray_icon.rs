@@ -12,21 +12,23 @@ const ID: u32 = 1;
 pub struct TrayIcon {
     owner: HWND,
     icon: HICON,
+    is_shown: bool,
 }
 
 impl TrayIcon {
     pub fn create(owner: HWND) -> Result<Self> {
         let size = unsafe { GetSystemMetrics(SM_CXSMICON) }.max(16);
-        let tray_icon = Self {
+        let mut tray_icon = Self {
             owner,
             icon: planet(size)?,
+            is_shown: false,
         };
         tray_icon.add();
         Ok(tray_icon)
     }
 
     /// Also called after an Explorer restart, which forgets every icon.
-    pub fn add(&self) {
+    pub fn add(&mut self) {
         let mut data = self.data();
         data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         data.uCallbackMessage = MESSAGE;
@@ -34,8 +36,14 @@ impl TrayIcon {
         for (to, from) in data.szTip.iter_mut().zip("Orbit Studio".encode_utf16()) {
             *to = from;
         }
-        // Fails while Explorer is still starting; TaskbarCreated then calls this again.
-        unsafe { _ = Shell_NotifyIconW(NIM_ADD, &data) };
+        self.is_shown = unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool();
+    }
+
+    /// Adding fails while Explorer is still starting, such as right after signing in.
+    pub fn retry(&mut self) {
+        if !self.is_shown {
+            self.add();
+        }
     }
 
     fn data(&self) -> NOTIFYICONDATAW {

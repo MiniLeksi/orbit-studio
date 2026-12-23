@@ -17,6 +17,7 @@ pub enum Command {
     PickColor,
     AdjustOpacity,
     SetWhenMaximized(WhenMaximized),
+    SetStartWithWindows(bool),
     Exit,
 }
 
@@ -55,7 +56,7 @@ impl Builder {
         unsafe { AppendMenuW(menu, flags, id, PCWSTR(bitmap.0 as *const u16)) }
     }
 
-    fn build(&mut self, settings: &Settings) -> Result<HMENU> {
+    fn build(&mut self, settings: &Settings, starts_with_windows: bool) -> Result<HMENU> {
         let menu = unsafe { CreatePopupMenu()? };
         let look = settings.look;
 
@@ -93,6 +94,12 @@ impl Builder {
         ] {
             let command = Command::SetWhenMaximized(choice);
             self.choice(maximized, text, command, choice == settings.when_maximized)?;
+        }
+        let toggle = Command::SetStartWithWindows(!starts_with_windows);
+        self.item(menu, "Start with Windows", toggle)?;
+        if starts_with_windows {
+            let id = self.commands.len() as u32;
+            unsafe { CheckMenuItem(menu, id, (MF_BYCOMMAND | MF_CHECKED).0) };
         }
         separator(menu)?;
         self.item(menu, "Exit", Command::Exit)?;
@@ -173,12 +180,16 @@ fn swatch_bitmap(color: Color, current: bool) -> Result<HBITMAP> {
 }
 
 /// Shows the menu at the mouse and waits for a choice. Messages keep flowing meanwhile.
-pub fn show(owner: HWND, settings: &Settings) -> Result<Option<Command>> {
+pub fn show(
+    owner: HWND,
+    settings: &Settings,
+    starts_with_windows: bool,
+) -> Result<Option<Command>> {
     let mut builder = Builder {
         commands: vec![],
         swatches: vec![],
     };
-    let menu = builder.build(settings)?;
+    let menu = builder.build(settings, starts_with_windows)?;
     unsafe {
         let mut at = POINT::default();
         GetCursorPos(&mut at)?;

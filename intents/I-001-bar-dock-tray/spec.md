@@ -45,3 +45,5 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - On exit Explorer is sent a tray settings change: it shrinks a hidden clock to zero width and otherwise never brings it back.
 - Acrylic is our own frosted look (blur, haze and grain): the Windows acrylic effect ignores the pill shape and tints the whole strip.
 - The defaults are blur, dark purple #2D1060 and 75% opacity, matching the previous NiceTaskbar setup.
+- The program runs from `%LOCALAPPDATA%\Programs\Orbit Studio`, copied there by `scripts/install.ps1`, so building a new version never touches the running copy.
+- "Start with Windows" uses the current user's Run list and counts as off when Task Manager turned it off.

@@ -13,7 +13,8 @@ Light Windows 10 top bar, floating dock and tray pill in one Rust program
 - `docs/adr/` (if present): before changing anything an ADR covers.
 
 ## Commands
-- `powershell -ExecutionPolicy Bypass -File scripts/check.ps1`: format, lint, test and build. Exit Orbit Studio first, or the build cannot replace the program file.
+- `powershell -ExecutionPolicy Bypass -File scripts/check.ps1`: format, lint, test and build.
+- `powershell -ExecutionPolicy Bypass -File scripts/install.ps1`: installs the build and starts it. The owner runs it in their own terminal: folders and registry entries made from the Claude app may be visible only to that app.
 
 ## Workflow: intent → spec → plan → code
 - New work starts as `intents/I-NNN-<kebab>/intent.md`. The owner accepts it before any spec is written.

@@ -11,7 +11,7 @@ polls where Windows offers no event. Layout, color and settings logic are plain 
 unit tests; code that talks to Windows stays in thin modules. The prototype is a reference, not a base.
 
 ## Touches
-- `Cargo.toml`, `src/`, `tests/`, `scripts/check.ps1`
+- `Cargo.toml`, `build.rs`, `src/`, `scripts/check.ps1`, `scripts/install.ps1`
 
 ## Tasks
 ### Stage 1: replaces NiceTaskbar
@@ -19,7 +19,7 @@ unit tests; code that talks to Windows stays in thin modules. The prototype is a
 - [x] T-2: Dock and tray pill with smooth corners, event-driven, surviving an Explorer restart, Windows clock hidden (covers R-4, R-5; test: layout for 0, 1 and many icons and at 100-150% scaling)
 - [x] T-3: "Hide the dock" / "Keep the dock visible", hidden in true fullscreen, settings saved (covers R-3 partly, R-6, R-7, R-8; test: window state to dock state table, settings round trip and damaged file)
 - [x] T-4: Styles, palette, custom and recent colors, opacity; blur with smooth corners is tried first (covers R-9; test: color conversion and recent-color order)
-- [ ] T-5: "Start with Windows" (covers R-11 partly; test: startup entry is added and removed)
+- [x] T-5: "Start with Windows" (covers R-11 partly; test: startup entry is added and removed)
 
 ### Stage 2: top bar
 - [ ] T-6: Top bar with app name, date and clock; reserves its space, hides in fullscreen (covers R-1 partly, R-2, R-3; test: bar layout and clock text)
