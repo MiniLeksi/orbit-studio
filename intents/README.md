@@ -9,11 +9,13 @@ across intents, one branch or worktree each, never across layers of the same int
 | ID | Title | Domains | Stage | Status |
 |---|---|---|---|---|
 | [I-001](I-001-bar-dock-tray/intent.md) | Top bar, floating dock and tray pill | bar, dock, tray, settings | done | done |
+| [I-002](I-002-dock-hover/intent.md) | Dock icons grow under the mouse | dock, settings | intent | draft |
+| [I-003](I-003-desktop-widgets/intent.md) | Desktop widgets: music, picture, sticky note | widgets, settings | intent | draft |
 
 <!-- Stage: intent | spec | plan | build | done. Status: draft | accepted | approved | in-progress | done | rejected -->
 
 ## Parked
 <!-- Ideas not scheduled yet: one line each, with a date. Promote one by creating an intent. -->
-- 2026-12-23: desktop cards (calendar and others)
+- 2026-12-23: more desktop widgets: calendar, big clock, PC statistics
 - 2026-12-23: color that matches the wallpaper
 - 2026-12-23: saved style presets
