@@ -5,11 +5,11 @@
 
 ## Now
 - **Active:** intents/I-003-desktop-widgets (intent accepted)
-- **Stage:** I-002 is done and on GitHub; the spec of I-003 is written and waits for the owner's approval
-- **Next step:** after approval, plan I-003, starting with the Win+D test
+- **Stage:** I-002 is done and on GitHub; the spec of I-003 is approved, its plan waits for the owner's approval
+- **Next step:** after approval, build I-003 starting with T-1
 
 ## Recently changed
-- [I-003 spec](intents/I-003-desktop-widgets/spec.md)
+- [I-003 spec](intents/I-003-desktop-widgets/spec.md), [I-003 plan](intents/I-003-desktop-widgets/plan.md)
 - [I-002 spec](intents/I-002-dock-hover/spec.md), [I-002 plan](intents/I-002-dock-hover/plan.md)
 
 ## Open
@@ -23,4 +23,4 @@
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.
 
 ## Stopped at
-2026-12-23: the spec of I-003 is ready for review.
+2026-12-23: the plan of I-003 is ready for review.

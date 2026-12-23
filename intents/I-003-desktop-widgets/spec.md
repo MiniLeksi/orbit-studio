@@ -1,6 +1,6 @@
 ---
 intent: I-003
-status: draft
+status: approved
 ---
 # Spec: desktop widgets
 
@@ -40,7 +40,7 @@ status: draft
 - **Order of building:** cards that move and remember their place, together with the note; then the picture; then the music card.
 
 ## Flagged concerns
-1. **Win+D (R-4) is not solved yet.** A test on 2026-12-23 showed that ordinary windows disappear with the desktop shown, also when they belong to the desktop window. Candidate: notice that the desktop came to the front and lift the cards above it until an app returns. This is the first thing to build and test. If it fails, the owner decides whether cards may vanish on Win+D.
+1. Win+D (R-4) hides ordinary windows, also when they belong to the desktop window. **Solved** in a test on 2026-12-23: Windows brings the window with the desktop icons to the front, and a card placed directly above it stays visible. That change of the front window is an event the program already receives (125 ms after the request in the test).
 2. The cover size is not known in advance; an unusually large one must not break R-15, so covers above a limit are skipped.
 3. Cards cover desktop icons that lie below them. They don't move icons.
 
