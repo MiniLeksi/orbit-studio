@@ -157,24 +157,39 @@ fn picture(bar: HWND) -> Picture {
     })
 }
 
-/// Takes the highlight Windows draws behind an icon out of the picture, row by row.
-fn cut_icon(bar: &Picture, item: &Item, size: i32) -> Picture {
-    let mut icon = Picture::new(size, size);
-    for y in 0..size {
-        let below = bar.at(item.x - 2, item.y + y);
-        for x in 0..size {
-            let c = bar.at(item.x + x, item.y + y);
-            let a = if below[3] >= 254.0 {
-                c[3]
-            } else {
-                ((c[3] - below[3]) / (1.0 - below[3] / 255.0)).clamp(0.0, 255.0)
-            };
-            let mut own: Px = std::array::from_fn(|i| c[i] - below[i] * (1.0 - a / 255.0));
-            own[3] = a;
-            icon.set(x, y, own);
+/// The highlight Windows draws behind an icon. It has the same color all over the button.
+fn highlight(bar: &Picture, item: &Item) -> Px {
+    bar.at(item.x - 2, (item.button.top + item.button.bottom) / 2)
+}
+
+/// Everything on the button except the highlight: the icon and the "app is open" line.
+fn cut_button(bar: &Picture, item: &Item) -> Picture {
+    let below = highlight(bar, item);
+    let mut own = Picture::new(item.button.right - item.button.left, bar.height);
+    for y in 0..own.height {
+        for x in 0..own.width {
+            let c = bar.at(item.button.left + x, y);
+            let a = ((c[3] - below[3]) / (1.0 - below[3] / 255.0).max(0.01)).clamp(0.0, 255.0);
+            let mut o: Px = std::array::from_fn(|i| c[i] - below[i] * (1.0 - a / 255.0));
+            o[3] = a;
+            own.set(x, y, o);
         }
     }
-    icon
+    own
+}
+
+/// Splits the button into the icon, which grows, and the rest, which stays.
+fn cut_icon(bar: &Picture, item: &Item, size: i32) -> (Picture, Picture) {
+    let mut rest = cut_button(bar, item);
+    let mut icon = Picture::new(size, size);
+    for y in 0..size {
+        for x in 0..size {
+            let (bx, by) = (item.x - item.button.left + x, item.y + y);
+            icon.set(x, y, rest.at(bx, by));
+            rest.set(bx, by, [0.0; 4]);
+        }
+    }
+    (icon, rest)
 }
 
 /// Catmull-Rom: sharper than the usual linear scaling.
@@ -224,19 +239,14 @@ fn draw_scaled(to: &mut Picture, icon: &Picture, item: &Item, left: i32, scale: 
     }
 }
 
-/// What is behind the taskbar at the icon. Where the icon is see-through it can be worked out
+/// What is behind the taskbar at a button. Where the button is see-through it can be worked out
 /// exactly; under solid parts it is continued from the nearest see-through pixels.
-fn read_behind(at: &RECT, bar: &Picture, item: &Item, size: i32) -> Picture {
-    let seen = with_bitmap(size, size, |dc| unsafe {
-        let screen = GetDC(None);
-        let (x, y) = (at.left + item.x, at.top + item.y);
-        _ = BitBlt(dc, 0, 0, size, size, Some(screen), x, y, SRCCOPY);
-        ReleaseDC(None, screen);
-    });
-    let mut behind = Picture::new(size, size);
-    for y in 0..size {
+fn behind(screen: &Picture, screen_left: i32, bar: &Picture, item: &Item) -> Picture {
+    let (left, width) = (item.button.left, item.button.right - item.button.left);
+    let mut behind = Picture::new(width, bar.height);
+    for y in 0..bar.height {
         let known = |x: i32| {
-            let (s, t) = (seen.at(x, y), bar.at(item.x + x, item.y + y));
+            let (s, t) = (screen.at(left - screen_left + x, y), bar.at(left + x, y));
             let through = 1.0 - t[3] / 255.0;
             (through > 0.6).then(|| {
                 let mut c: Px = std::array::from_fn(|i| ((s[i] - t[i]) / through).clamp(0.0, 255.0));
@@ -244,8 +254,8 @@ fn read_behind(at: &RECT, bar: &Picture, item: &Item, size: i32) -> Picture {
                 c
             })
         };
-        let row: Vec<Option<Px>> = (0..size).map(known).collect();
-        for x in 0..size {
+        let row: Vec<Option<Px>> = (0..width).map(known).collect();
+        for x in 0..width {
             let i = x as usize;
             let before = (0..=i).rev().find_map(|j| row[j].map(|c| (i - j, c)));
             let after = (i..row.len()).find_map(|j| row[j].map(|c| (j - i, c)));
@@ -256,7 +266,8 @@ fn read_behind(at: &RECT, bar: &Picture, item: &Item, size: i32) -> Picture {
                     std::array::from_fn(|n| a[n] * (1.0 - t) + b[n] * t)
                 }
                 (Some((_, c)), None) | (None, Some((_, c))) => c,
-                (None, None) => [0.0, 0.0, 0.0, 255.0],
+                // The line under an open app can fill the whole row.
+                (None, None) => behind.at(x, y - 1),
             };
             behind.set(x, y, color);
         }
@@ -264,35 +275,51 @@ fn read_behind(at: &RECT, bar: &Picture, item: &Item, size: i32) -> Picture {
     behind
 }
 
-/// Hides the small icon, and nothing but the icon: everywhere else the real dock stays visible.
-fn draw_patch(to: &mut Picture, g: &Growing, left: i32) {
-    let size = g.icon.width;
-    for y in 0..size {
-        for x in 0..size {
-            let near = (-1..2).any(|j| (-1..2).any(|i| g.icon.at(x + i, y + j)[3] > 2.0));
-            if near {
-                let mut c = over(g.highlight[y as usize], g.behind.at(x, y));
-                c[3] = 255.0;
-                to.set(g.item.x - left + x, g.item.y + y, c);
-            }
+/// Covers the whole button, so no difference to what Windows draws there can show.
+fn draw_button(to: &mut Picture, g: &Growing, left: i32) {
+    for y in 0..g.item.button.bottom.min(to.height) {
+        for x in 0..g.behind.width {
+            let mut c = over(g.rest.at(x, y), over(g.shade, g.behind.at(x, y)));
+            c[3] = 255.0;
+            to.set(g.item.button.left - left + x, y, c);
         }
     }
 }
 
-/// The highlight Windows draws behind the icon, one color per row.
-fn highlight(bar: &Picture, item: &Item, size: i32) -> Vec<Px> {
-    (0..size).map(|y| bar.at(item.x - 2, item.y + y)).collect()
+/// What the camera is asked: the icons whose surroundings are not covered by our own drawing.
+struct Ask {
+    at: RECT,
+    free: Vec<Item>,
 }
 
-/// Asks Explorer for new pictures without holding up the movement.
-fn start_camera(bar: HWND) -> (Sender<()>, Receiver<Picture>) {
-    let (ask, asked) = channel::<()>();
+struct Answer {
+    bar: Picture,
+    /// What lies behind each free icon, by its horizontal place.
+    behind: Vec<(i32, Picture)>,
+}
+
+/// Reads Explorer and the screen without holding up the movement.
+fn start_camera(bar: HWND) -> (Sender<Ask>, Receiver<Answer>) {
+    let (ask, asked) = channel::<Ask>();
     let (answer, answers) = channel();
     let bar = bar.0 as isize;
     std::thread::spawn(move || {
-        while asked.recv().is_ok() {
-            while asked.try_recv().is_ok() {}
-            if answer.send(picture(HWND(bar as *mut _))).is_err() {
+        while let Ok(ask) = asked.recv() {
+            let first = picture(HWND(bar as *mut _));
+            let left = ask.free.iter().map(|i| i.button.left).min().unwrap_or(0);
+            let right = ask.free.iter().map(|i| i.button.right).max().unwrap_or(0);
+            let behind = if right > left {
+                let screen = with_bitmap(right - left, first.height, |dc| unsafe {
+                    let screen = GetDC(None);
+                    let (x, y) = (ask.at.left + left, ask.at.top);
+                    _ = BitBlt(dc, 0, 0, right - left, first.height, Some(screen), x, y, SRCCOPY);
+                    ReleaseDC(None, screen);
+                });
+                ask.free.iter().map(|i| (i.x, behind(&screen, left, &first, i))).collect()
+            } else {
+                vec![]
+            };
+            if answer.send(Answer { bar: first, behind }).is_err() {
                 break;
             }
         }
@@ -300,7 +327,11 @@ fn start_camera(bar: HWND) -> (Sender<()>, Receiver<Picture>) {
     (ask, answers)
 }
 
-struct Overlay(HWND);
+struct Overlay {
+    window: HWND,
+    /// Kept between frames: size, drawing context and pixels.
+    paper: std::cell::Cell<Option<(i32, i32, HDC, *mut u32)>>,
+}
 
 unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe { DefWindowProcW(h, m, w, l) }
@@ -317,7 +348,7 @@ impl Overlay {
             });
             let style = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
             let h = CreateWindowExW(style, class, w!("Dock hover"), WS_POPUP, 0, 0, 1, 1, None, None, Some(instance), None)?;
-            Ok(Self(h))
+            Ok(Self { window: h, paper: Default::default() })
         }
     }
 
@@ -328,20 +359,48 @@ impl Overlay {
             ..Default::default()
         };
         let at = POINT { x, y };
-        with_bitmap(size.cx, size.cy, |dc| unsafe {
-            let mut bitmap = DIBSECTION::default();
-            let current = GetCurrentObject(dc, OBJ_BITMAP);
-            GetObjectW(current, size_of::<DIBSECTION>() as i32, Some((&raw mut bitmap).cast()));
-            std::ptr::copy_nonoverlapping(picture.px.as_ptr(), bitmap.dsBm.bmBits.cast(), picture.px.len());
-            _ = UpdateLayeredWindow(self.0, None, Some(&at), Some(&size), Some(dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
-            if !IsWindowVisible(self.0).as_bool() {
-                _ = SetWindowPos(self.0, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
-            }
+        let paper = self.paper.get().filter(|p| (p.0, p.1) == (size.cx, size.cy)).unwrap_or_else(|| unsafe {
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: 40, biWidth: size.cx, biHeight: -size.cy, biPlanes: 1, biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            let dc = CreateCompatibleDC(None);
+            SelectObject(dc, bitmap.into());
+            (size.cx, size.cy, dc, bits.cast()) // the old one leaks; good enough for a prototype
         });
+        self.paper.set(Some(paper));
+        unsafe {
+            std::ptr::copy_nonoverlapping(picture.px.as_ptr(), paper.3, picture.px.len());
+            _ = UpdateLayeredWindow(self.window, None, Some(&at), Some(&size), Some(paper.2), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
+            if !IsWindowVisible(self.window).as_bool() {
+                _ = SetWindowPos(self.window, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+        }
+    }
+
+    /// Windows brings the taskbar to the front now and then, which would put the small icon on top.
+    fn stay_in_front_of(&self, bar: HWND) -> bool {
+        unsafe {
+            let mut above = GetWindow(bar, GW_HWNDPREV).ok();
+            while let Some(h) = above {
+                if h == self.window {
+                    return false;
+                }
+                above = GetWindow(h, GW_HWNDPREV).ok();
+            }
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+            _ = SetWindowPos(self.window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+        }
+        true
     }
 
     fn hide(&self) {
-        unsafe { _ = ShowWindow(self.0, SW_HIDE) };
+        unsafe { _ = ShowWindow(self.window, SW_HIDE) };
     }
 }
 
@@ -349,8 +408,13 @@ impl Overlay {
 struct Growing {
     item: Item,
     icon: Picture,
-    highlight: Vec<Px>,
+    rest: Picture,
     behind: Picture,
+    /// The highlight we draw: as it was before the mouse came, so the active app stays marked.
+    shade: Px,
+    /// The highlight Windows draws under us right now.
+    native: Px,
+    left_at: Option<Instant>,
     scale: f32,
 }
 
@@ -367,7 +431,15 @@ fn cpu_ms() -> f64 {
 fn follow(dock: &Dock, target: f32, seconds: f32, pretend: bool) -> Result<()> {
     let overlay = Overlay::create()?;
     let (ask, answers) = start_camera(dock.bar);
-    let mut asked = Instant::now();
+    let mut asked: Option<Instant> = None; // while an answer is outstanding
+    let mut answered = Instant::now();
+    let mut latest: Option<Picture> = None;
+    let mut backgrounds: Vec<(i32, Picture)> = vec![];
+    let mut released: Vec<(i32, Instant)> = vec![];
+    let mut raised = 0;
+    let mut place = rect_of(dock.bar);
+    let mut moved_at = Instant::now();
+    let mut hovered_at = (0, Instant::now());
     let (start, cpu) = (Instant::now(), cpu_ms());
     let mut items = dock.items()?;
     let mut items_at = Instant::now();
@@ -400,29 +472,73 @@ fn follow(dock: &Dock, target: f32, seconds: f32, pretend: bool) -> Result<()> {
         let inside = |i: &Item| x >= i.button.left && x < i.button.right && y >= 0 && y < bar.bottom - bar.top;
         let hovered = items.iter().find(|i| !is_out && is_dock && inside(i)).copied();
 
-        if is_out {
+        // Pictures taken while the dock slides don't fit it afterwards. The painted pill behind it
+        // arrives a moment later than the taskbar itself.
+        if place != bar {
+            (place, moved_at) = (bar, Instant::now());
+            (latest, backgrounds) = (None, vec![]);
+        }
+        let is_still = moved_at.elapsed() > Duration::from_millis(60);
+        if is_out || !is_still {
             growing.clear();
         }
-        if let Some(item) = hovered && !growing.iter().any(|g| g.item.x == item.x) {
-            let picture = picture(dock.bar);
+        let answer = answers.try_iter().last();
+        let is_new = answer.is_some();
+        if let Some(answer) = answer {
+            let fits = asked.take().is_some_and(|at| at > moved_at + Duration::from_millis(60)) && is_still;
+            answered = Instant::now();
+            if !fits {
+                continue;
+            }
+            for g in &mut growing {
+                // Badges and the line under open apps change.
+                (g.icon, g.rest) = cut_icon(&answer.bar, &g.item, dock.icon);
+                g.native = highlight(&answer.bar, &g.item);
+            }
+            for (x, picture) in answer.behind {
+                if !growing.iter().any(|g| g.item.x == x) {
+                    backgrounds.retain(|b| b.0 != x);
+                    backgrounds.push((x, picture));
+                }
+            }
+            latest = Some(answer.bar);
+        }
+        // Also a little above the dock, so everything is ready when the mouse arrives.
+        let in_dock = !is_out && items.iter().any(|i| x >= i.button.left - 40 && x < i.button.right + 40) && y >= -80;
+        if !in_dock && growing.is_empty() {
+            // Old pictures are no use at the next visit.
+            (latest, backgrounds) = (None, vec![]);
+        }
+        if let Some(h) = hovered && hovered_at.0 != h.x {
+            hovered_at = (h.x, Instant::now());
+        }
+        let is_calm = hovered_at.1.elapsed() > Duration::from_millis(500);
+        let pause = if is_calm { 150 } else { 20 };
+        released.retain(|r| r.1.elapsed() < Duration::from_millis(60));
+        if is_still && (in_dock || !growing.is_empty()) && asked.is_none() && (latest.is_none() || answered.elapsed() > Duration::from_millis(pause)) {
+            // An icon that shrank just now may still be on the screen for a moment.
+            let is_free = |i: &&Item| !growing.iter().any(|g| g.item.x == i.x) && !released.iter().any(|r| r.0 == i.x);
+            let free = items.iter().filter(is_free).copied().collect();
+            _ = ask.send(Ask { at: bar, free });
+            asked = Some(Instant::now());
+        }
+        if let Some(item) = hovered
+            && !growing.iter().any(|g| g.item.x == item.x)
+            && let Some(bar) = &latest
+            && let Some(found) = backgrounds.iter().position(|b| b.0 == item.x)
+        {
+            let (icon, rest) = cut_icon(bar, &item, dock.icon);
+            let shade = highlight(bar, &item);
             growing.push(Growing {
                 item,
-                icon: cut_icon(&picture, &item, dock.icon),
-                highlight: highlight(&picture, &item, dock.icon),
-                behind: read_behind(&bar, &picture, &item, dock.icon),
+                icon,
+                rest,
+                shade,
+                native: shade,
+                left_at: None,
+                behind: backgrounds.swap_remove(found).1,
                 scale: 1.0,
             });
-        }
-        // The highlight fades in and out, and badges change.
-        if !growing.is_empty() && asked.elapsed() > Duration::from_millis(25) {
-            _ = ask.send(());
-            asked = Instant::now();
-        }
-        if let Some(picture) = answers.try_iter().last() {
-            for g in &mut growing {
-                g.icon = cut_icon(&picture, &g.item, dock.icon);
-                g.highlight = highlight(&picture, &g.item, dock.icon);
-            }
         }
         let step = 1.0 - (-last.elapsed().as_secs_f32() * 1000.0 / GROW_MS).exp();
         last = Instant::now();
@@ -432,7 +548,20 @@ fn follow(dock: &Dock, target: f32, seconds: f32, pretend: bool) -> Result<()> {
             let goal = if is_hovered { target } else { 1.0 };
             is_moving |= (g.scale - goal).abs() > 0.002;
             g.scale = if (g.scale - goal).abs() > 0.002 { g.scale + (goal - g.scale) * step } else { goal };
-            is_hovered || g.scale > 1.0
+            g.left_at = if is_hovered { None } else { g.left_at.or(Some(Instant::now())) };
+            // Before we uncover the button, our highlight has to match the one Windows fades out.
+            let far = (0..4).any(|i| (g.shade[i] - g.native[i]).abs() > 1.0);
+            if !is_hovered && g.scale == 1.0 {
+                g.shade = std::array::from_fn(|i| g.shade[i] + (g.native[i] - g.shade[i]) * step);
+            }
+            let waited = g.left_at.is_some_and(|t| t.elapsed() > Duration::from_millis(900));
+            let settled = g.left_at.is_some_and(|t| t.elapsed() > Duration::from_millis(250));
+            let stays = is_hovered || g.scale > 1.0 || (!waited && (far || !settled));
+            is_moving |= !is_hovered;
+            if !stays {
+                released.push((g.item.x, Instant::now()));
+            }
+            stays
         });
         if growing.is_empty() {
             overlay.hide();
@@ -441,27 +570,34 @@ fn follow(dock: &Dock, target: f32, seconds: f32, pretend: bool) -> Result<()> {
                 items_at = Instant::now();
             }
             let c = cpu_ms();
-            std::thread::sleep(Duration::from_millis(30));
-            away_cpu = (away_cpu.0 + cpu_ms() - c, away_cpu.1 + 30.0);
+            std::thread::sleep(Duration::from_millis(if in_dock { 4 } else { 30 }));
+            if !in_dock {
+                away_cpu = (away_cpu.0 + cpu_ms() - c, away_cpu.1 + 30.0);
+            }
             last = Instant::now();
             continue;
         }
-        let left = growing.iter().map(|g| g.item.button.left).min().unwrap();
-        let right = growing.iter().map(|g| g.item.button.right).max().unwrap();
+        if !is_moving && !is_new {
+            std::thread::sleep(Duration::from_millis(8));
+            raised += u32::from(overlay.stay_in_front_of(dock.bar));
+            continue;
+        }
+        // Always the whole dock: a window that keeps its size can't flicker while changing it.
+        let left = items.iter().map(|i| i.button.left).min().unwrap_or(0);
+        let right = items.iter().map(|i| i.button.right).max().unwrap_or(1);
         let mut frame = Picture::new(right - left, bar.bottom - bar.top);
         for g in &growing {
-            draw_patch(&mut frame, g, left);
+            draw_button(&mut frame, g, left);
         }
         for g in &growing {
             draw_scaled(&mut frame, &g.icon, &g.item, left, g.scale);
         }
         overlay.show(bar.left + left, bar.top, &frame);
+        raised += u32::from(overlay.stay_in_front_of(dock.bar));
         work.push(begin.elapsed().as_secs_f32() * 1000.0);
         if is_moving {
             unsafe { _ = DwmFlush() }; // wait for the next screen refresh
             frames.push(begin.elapsed().as_secs_f32() * 1000.0);
-        } else {
-            std::thread::sleep(Duration::from_millis(15));
         }
     }
     let report = |name: &str, v: &mut Vec<f32>| {
@@ -473,6 +609,7 @@ fn follow(dock: &Dock, target: f32, seconds: f32, pretend: bool) -> Result<()> {
     };
     report("work per picture", &mut work);
     report("time between pictures while moving", &mut frames);
+    println!("brought back to the front: {raised} times");
     let wall = start.elapsed().as_secs_f64() * 1000.0;
     println!("processor: {:.2}% of one core over {:.0} s", (cpu_ms() - cpu) / wall * 100.0, wall / 1000.0);
     Ok(())
@@ -487,7 +624,7 @@ fn sheet(dock: &Dock, target: f32, file: &str) -> Result<()> {
     out.px.fill(u32::from_le_bytes(back.map(|v| v as u8)));
     for (n, item) in items.iter().enumerate() {
         println!("{n}: button {:?}, icon at {},{}", item.button, item.x, item.y);
-        let icon = cut_icon(&bar, item, dock.icon);
+        let (icon, _) = cut_icon(&bar, item, dock.icon);
         for (row, scale) in [1.0, target].into_iter().enumerate() {
             let place = Item {
                 x: cell * n as i32 + dock.icon / 2,
@@ -518,7 +655,7 @@ fn main() -> Result<()> {
     match args.get(1).map(String::as_str) {
         Some("run") => follow(&dock, target, 180.0, false),
         Some("demo") => follow(&dock, target, 8.5, true),
-        Some("short") => follow(&dock, target, 2.5, false),
+        Some("short") => follow(&dock, target, 6.0, false),
         Some("sheet") => sheet(&dock, target, args.get(3).map_or("sheet.bmp", |f| f)),
         _ => {
             println!("run, demo or sheet; see README.md");
