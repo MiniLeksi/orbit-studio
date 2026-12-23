@@ -11,6 +11,7 @@ use crate::look::{Color, Style, palette};
 use crate::note::Edit;
 use crate::parts::Part;
 use crate::settings::{Settings, WhenMaximized};
+use crate::widget_store::{Kind, PictureSize};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Command {
@@ -22,13 +23,24 @@ pub enum Command {
     SetWhenMaximized(WhenMaximized),
     SetStartWithWindows(bool),
     AddNote,
+    AddPicture,
     Exit,
+}
+
+/// What the menu shows besides the settings.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct State {
+    pub starts_with_windows: bool,
+    /// The dialog for choosing a picture is open.
+    pub is_picking: bool,
 }
 
 /// What the menu of a desktop card offers.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CardCommand {
     Edit(Edit),
+    SetSize(PictureSize),
+    ChangePicture,
     Remove,
 }
 
@@ -126,7 +138,7 @@ impl Builder<Command> {
         unsafe { AppendMenuW(menu, flags, id, PCWSTR(bitmap.0 as *const u16)) }
     }
 
-    fn build(&mut self, settings: &Settings, starts_with_windows: bool) -> Result<HMENU> {
+    fn build(&mut self, settings: &Settings, state: State) -> Result<HMENU> {
         let menu = unsafe { CreatePopupMenu()? };
         let look = settings.look;
 
@@ -160,6 +172,10 @@ impl Builder<Command> {
         self.parts(parts, settings)?;
         let widgets = submenu(menu, "Widgets", true)?;
         self.item(widgets, "Add note", Command::AddNote)?;
+        self.item(widgets, "Add picture...", Command::AddPicture)?;
+        if state.is_picking {
+            self.disable_last(widgets);
+        }
         let has_dock = settings.parts.shows(Part::Dock);
         let maximized = submenu(menu, "When a window is maximized", has_dock)?;
         for (text, choice) in [
@@ -169,8 +185,9 @@ impl Builder<Command> {
             let command = Command::SetWhenMaximized(choice);
             self.choice(maximized, text, command, choice == settings.when_maximized)?;
         }
-        let toggle = Command::SetStartWithWindows(!starts_with_windows);
-        self.switch(menu, "Start with Windows", toggle, starts_with_windows)?;
+        let starts = state.starts_with_windows;
+        let toggle = Command::SetStartWithWindows(!starts);
+        self.switch(menu, "Start with Windows", toggle, starts)?;
         separator(menu)?;
         self.item(menu, "Exit", Command::Exit)?;
         Ok(menu)
@@ -249,20 +266,36 @@ fn swatch_bitmap(color: Color, current: bool) -> Result<HBITMAP> {
 }
 
 /// The menu of the tray icon.
-pub fn show(
-    owner: HWND,
-    settings: &Settings,
-    starts_with_windows: bool,
-) -> Result<Option<Command>> {
+pub fn show(owner: HWND, settings: &Settings, state: State) -> Result<Option<Command>> {
     let mut builder = Builder::new();
-    let menu = builder.build(settings, starts_with_windows)?;
+    let menu = builder.build(settings, state)?;
     builder.ask(menu, owner)
 }
 
-/// The menu of a note.
-pub fn show_note(owner: HWND) -> Result<Option<CardCommand>> {
+/// The menu of a desktop card.
+pub fn show_card(owner: HWND, kind: Kind, is_picking: bool) -> Result<Option<CardCommand>> {
     let mut builder = Builder::new();
     let menu = unsafe { CreatePopupMenu()? };
+    match kind {
+        Kind::Note => note_items(&mut builder, menu)?,
+        Kind::Picture(current) => {
+            for size in PictureSize::ALL {
+                let command = CardCommand::SetSize(size);
+                builder.choice(menu, size.name(), command, size == current)?;
+            }
+            separator(menu)?;
+            builder.item(menu, "Change picture...", CardCommand::ChangePicture)?;
+            if is_picking {
+                builder.disable_last(menu);
+            }
+        }
+    }
+    separator(menu)?;
+    builder.item(menu, "Remove", CardCommand::Remove)?;
+    builder.ask(menu, owner)
+}
+
+fn note_items(builder: &mut Builder<CardCommand>, menu: HMENU) -> Result<()> {
     for (text, action) in [
         ("Undo", Edit::Undo),
         ("Cut", Edit::Cut),
@@ -272,9 +305,7 @@ pub fn show_note(owner: HWND) -> Result<Option<CardCommand>> {
     ] {
         builder.item(menu, text, CardCommand::Edit(action))?;
     }
-    separator(menu)?;
-    builder.item(menu, "Remove note", CardCommand::Remove)?;
-    builder.ask(menu, owner)
+    Ok(())
 }
 
 /// Windows' own color dialog; `None` when cancelled.

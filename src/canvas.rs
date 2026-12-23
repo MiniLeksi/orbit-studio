@@ -104,6 +104,25 @@ impl Canvas {
         self.blend(&mask, (0, 0), self.width, color);
     }
 
+    /// Lays `picture` over the canvas, but only inside the rounded `area`.
+    pub fn picture(&mut self, picture: &Self, (left, top): (i32, i32), area: &Pill, radius: i32) {
+        for y in area.top.max(top).max(0)..area.bottom.min(top + picture.height).min(self.height) {
+            for x in
+                area.left.max(left).max(0)..area.right.min(left + picture.width).min(self.width)
+            {
+                let inside = coverage(area, radius as f32, x as f32 + 0.5, y as f32 + 0.5);
+                let above = picture.pixels[((y - top) * picture.width + x - left) as usize];
+                let above = above.to_be_bytes().map(|v| f32::from(v) * inside);
+                let shine = 1.0 - above[0] / 255.0;
+                let pixel = &mut self.pixels[(y * self.width + x) as usize];
+                let below = pixel.to_be_bytes();
+                *pixel = u32::from_be_bytes(std::array::from_fn(|i| {
+                    (above[i] + f32::from(below[i]) * shine).round() as u8
+                }));
+            }
+        }
+    }
+
     /// Draws one line of text, centered from top to bottom and shortened with "..." if it is
     /// wider than `width`.
     pub fn text(
@@ -354,6 +373,34 @@ mod tests {
             assert!(at(400, 25)[0] >= 127, "{style:?}");
             assert_premultiplied(&canvas);
         }
+    }
+
+    #[test]
+    fn a_picture_stays_in_its_rounded_area_and_lets_the_ground_through() {
+        let whole = Pill {
+            left: 0,
+            top: 0,
+            right: 60,
+            bottom: 40,
+        };
+        let mut picture = Canvas::new(60, 40);
+        for (i, pixel) in picture.pixels.iter_mut().enumerate() {
+            *pixel = if i % 60 < 30 { 0xFFFF_0000 } else { 0 };
+        }
+        let mut canvas = Canvas::new(60, 40);
+        canvas.picture(&picture, (0, 0), &whole, 12);
+        let at = |canvas: &Canvas, x: usize, y: usize| canvas.pixels[y * 60 + x];
+        assert_eq!(at(&canvas, 0, 0), 0);
+        assert_eq!(at(&canvas, 20, 20), 0xFFFF_0000);
+        assert_premultiplied(&canvas);
+        let mut blue = Canvas::new(60, 40);
+        blue.pixels.fill(0xFF00_00FF);
+        blue.picture(&picture, (0, 0), &whole, 12);
+        assert_eq!(at(&blue, 0, 0), 0xFF00_00FF);
+        assert_eq!(at(&blue, 45, 20), 0xFF00_00FF);
+        assert_eq!(at(&blue, 20, 20), 0xFFFF_0000);
+        blue.picture(&picture, (-50, 30), &whole, 12);
+        assert_eq!(at(&blue, 20, 20), 0xFFFF_0000);
     }
 
     #[test]

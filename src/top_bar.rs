@@ -12,7 +12,7 @@ use crate::active_app::ActiveApp;
 use crate::canvas::{Canvas, Font};
 use crate::clock::Clock;
 use crate::layout::Pill;
-use crate::look::{Color, Look};
+use crate::look::Look;
 use crate::media::{Button, Media, Song};
 use crate::parts::{Part, Parts};
 use crate::surface::Surface;
@@ -231,7 +231,7 @@ impl TopBar {
             clock: content.clock.as_ref().map(|t| normal.width(t)),
         };
         let slots = arrange(widths, dpi);
-        let color = text_color(look.color);
+        let color = look.color.contrast();
         for (text, font, slot) in [
             (&content.app, &bold, slots.app),
             (&content.cpu, &normal, slots.cpu),
@@ -291,7 +291,7 @@ fn draw_buttons(
     let Ground { look, dpi, .. } = content.ground;
     let px = |v: i32| v * dpi / 96;
     let symbols = Font::symbols(px(SYMBOL_SIZE));
-    let color = text_color(look.color);
+    let color = look.color.contrast();
     for (button, slot) in Button::ALL.into_iter().zip(music.buttons) {
         if content.hovered == Some(button) {
             let area = Pill {
@@ -438,14 +438,6 @@ fn arrange_music(bar: i32, from: i32, to: i32, song: i32, dpi: i32) -> Option<Mu
     })
 }
 
-fn text_color(background: Color) -> Color {
-    if background.is_light() {
-        Color::new(0x1A, 0x1A, 0x1A)
-    } else {
-        Color::new(0xFF, 0xFF, 0xFF)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,11 +525,5 @@ mod tests {
         }
         assert_eq!(music.button_at(music.buttons[0].x - 1), None);
         assert_eq!(music.button_at(music.text.x), None);
-    }
-
-    #[test]
-    fn text_contrasts_with_the_bar() {
-        assert!(text_color(Color::new(0xFF, 0xF0, 0xC0)).red < 0x40);
-        assert!(text_color(Color::new(0x2D, 0x10, 0x60)).red > 0xC0);
     }
 }

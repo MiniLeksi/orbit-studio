@@ -24,7 +24,7 @@ the dialog and the scaling, and that copy ends right afterwards.
 - [x] T-1: Files and places: the list of cards, note texts, safe swapping, keeping a card on the screen (covers R-3, R-5, R-16, R-14 partly; test: everything written reads back the same, damaged lines are skipped without losing other cards, an interrupted write leaves the old version, a card never ends up outside the free area at any size)
 - [x] T-2: Card windows: directly above the desktop, also on Win+D and after an Explorer restart; dragging; the menu of a card (covers R-2, R-3, R-4, R-5, R-6; test: the order is right with an app in front, with the desktop shown and after returning; a drag ends where the mouse does)
 - [x] T-3: Sticky note and the "Widgets" menu (covers R-1, R-6, R-7, R-13, R-14; test: typed text in several scripts is there after a restart, a failed save keeps the text and reports it, removing asks only when there is text)
-- [ ] T-4: Picture (covers R-1, R-10, R-11, R-12; test: every format, wide, tall and tiny pictures keep their proportions, a broken file adds no card, the original is unchanged, the card survives deleting the original)
+- [x] T-4: Picture (covers R-1, R-10, R-11, R-12; test: every format, wide, tall and tiny pictures keep their proportions, a broken file adds no card, the original is unchanged, the card survives deleting the original)
 - [ ] T-5: Music card (covers R-1, R-7, R-8, R-9; test: with and without cover, song changes, nothing playing, buttons that aren't allowed, a cover above the limit)
 - [ ] T-6: Measure, try out in the full program, write down what was found, `CHANGELOG.md` (covers R-15, R-16; test: memory and CPU with one card of each kind, idle and while music plays; no note text or file name in an error message)
 

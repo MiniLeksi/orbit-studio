@@ -20,6 +20,7 @@ mod note;
 mod opacity_slider;
 mod overlay;
 mod parts;
+mod picture;
 mod recovery;
 mod screen;
 mod settings;
@@ -55,6 +56,14 @@ fn main() {
 
 fn start() -> std::result::Result<(), String> {
     let failed = |e: windows::core::Error| format!("Orbit Studio couldn't start. {e}");
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next().is_some_and(|a| a == picture::PICK) {
+        let Some(path) = arguments.next() else {
+            return Ok(());
+        };
+        prepare().map_err(failed)?;
+        std::process::exit(i32::from(!picture::pick(path.as_ref())));
+    }
     // Held until the process ends.
     let _instance =
         unsafe { CreateMutexW(None, false, w!("OrbitStudioSingleInstance")) }.map_err(failed)?;
@@ -67,14 +76,15 @@ fn start() -> std::result::Result<(), String> {
                 .into(),
         );
     }
-    unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
-            .map_err(failed)?;
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED)
-            .ok()
-            .map_err(failed)?;
-    }
+    prepare().map_err(failed)?;
     app::run().map_err(failed)
+}
+
+fn prepare() -> Result<()> {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()
+    }
 }
 
 fn is_running(program: &str) -> Result<bool> {

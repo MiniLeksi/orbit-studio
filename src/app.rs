@@ -18,7 +18,7 @@ use crate::icon_meter::IconMeter;
 use crate::layout::{self, Layout};
 use crate::make_room::MakeRoom;
 use crate::media;
-use crate::menu::{self, CardCommand, Command};
+use crate::menu::{self, CardCommand, Command, State};
 use crate::opacity_slider;
 use crate::parts::Part;
 use crate::recovery;
@@ -29,8 +29,7 @@ use crate::surface;
 use crate::taskbar::{Taskbar, replaces_clock, set_auto_hide, window_rect};
 use crate::top_bar::{self, TopBar};
 use crate::tray_icon::{self, TrayIcon};
-use crate::widget_store::Kind;
-use crate::widgets::Widgets;
+use crate::widgets::{self, Widgets};
 
 const SYNC: u32 = WM_APP + 2;
 /// Another window was opened, closed, maximized or brought to the front.
@@ -263,7 +262,7 @@ impl App {
 
     fn show_widgets(&mut self) {
         let area = self.free_area();
-        self.widgets.show(area);
+        self.widgets.show(self.settings.look, area);
     }
 
     fn show_top_bar(&mut self) {
@@ -469,16 +468,23 @@ fn warn(window: HWND, text: PCWSTR) {
 
 /// Like `open_menu`: nothing may stay borrowed while a menu or a question is open.
 fn open_card_menu(window: HWND, card: HWND) {
-    let mut kind = None;
-    with_app(|app| kind = app.widgets.kind(card));
-    let command = match kind {
-        Some(Kind::Note) => menu::show_note(window),
-        None => return,
-    };
-    match command {
+    let (mut kind, mut is_picking) = (None, false);
+    with_app(|app| {
+        kind = app.widgets.kind(card);
+        is_picking = app.widgets.is_picking();
+    });
+    let Some(kind) = kind else { return };
+    match menu::show_card(window, kind, is_picking) {
         Ok(Some(CardCommand::Edit(action))) => {
             with_app(|app| app.widgets.edit(card, action));
         }
+        Ok(Some(CardCommand::SetSize(size))) => {
+            with_app(|app| {
+                app.widgets.set_size(card, size);
+                app.show_widgets();
+            });
+        }
+        Ok(Some(CardCommand::ChangePicture)) => pick_picture(window, Some(card)),
         Ok(Some(CardCommand::Remove)) => {
             let mut has_text = false;
             with_app(|app| has_text = app.widgets.has_text(card));
@@ -487,6 +493,18 @@ fn open_card_menu(window: HWND, card: HWND) {
             }
         }
         Ok(None) | Err(_) => {}
+    }
+}
+
+/// For a new card, or for the one that already is there.
+fn pick_picture(window: HWND, card: Option<HWND>) {
+    let mut started = Ok(());
+    with_app(|app| started = app.widgets.pick_picture(card));
+    if started.is_err() {
+        warn(
+            window,
+            w!("The window for choosing a picture couldn't be opened."),
+        );
     }
 }
 
@@ -509,12 +527,16 @@ fn schedule_clock(window: HWND) {
 
 fn open_menu(window: HWND) {
     let mut settings = None;
-    with_app(|app| settings = Some(app.settings.clone()));
+    let mut state = State::default();
+    with_app(|app| {
+        settings = Some(app.settings.clone());
+        state.is_picking = app.widgets.is_picking();
+    });
     let Some(mut settings) = settings else { return };
     // The menu and the dialog keep handling messages, so the app must not be borrowed here.
     let startup = Startup::for_this_program().ok();
-    let starts_with_windows = startup.as_ref().is_some_and(Startup::is_on);
-    let Ok(Some(command)) = menu::show(window, &settings, starts_with_windows) else {
+    state.starts_with_windows = startup.as_ref().is_some_and(Startup::is_on);
+    let Ok(Some(command)) = menu::show(window, &settings, state) else {
         return;
     };
     match command {
@@ -546,6 +568,7 @@ fn open_menu(window: HWND) {
             with_app(|app| {
                 let area = app.free_area();
                 added = app.widgets.add_note(area);
+                app.show_widgets();
             });
             if added.is_err() {
                 warn(
@@ -553,6 +576,10 @@ fn open_menu(window: HWND) {
                     w!("The note couldn't be created, because its file can't be saved."),
                 );
             }
+            return;
+        }
+        Command::AddPicture => {
+            pick_picture(window, None);
             return;
         }
         Command::Exit => {
@@ -626,6 +653,13 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             }
             None => {}
         },
+        widgets::PICKED => {
+            with_app(|app| {
+                let area = app.free_area();
+                app.widgets.picked(w.0 != 0, area);
+                app.show_widgets();
+            });
+        }
         tray_icon::MESSAGE if matches!(l.0 as u32, WM_RBUTTONUP | WM_LBUTTONUP) => {
             open_menu(h);
         }

@@ -7,6 +7,26 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Note,
+    Picture(PictureSize),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PictureSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl PictureSize {
+    pub const ALL: [Self; 3] = [Self::Small, Self::Medium, Self::Large];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Small => "Small",
+            Self::Medium => "Medium",
+            Self::Large => "Large",
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -23,10 +43,10 @@ pub struct Card {
 impl Card {
     fn write(&self) -> String {
         let Self { id, kind, x, y } = self;
-        let kind = match kind {
-            Kind::Note => "note",
-        };
-        format!("{kind} {id} {x} {y}\n")
+        match kind {
+            Kind::Note => format!("note {id} {x} {y}\n"),
+            Kind::Picture(size) => format!("picture {id} {x} {y} {}\n", size.name()),
+        }
     }
 
     fn read(line: &str) -> Option<Self> {
@@ -36,6 +56,10 @@ impl Card {
         let (id, x, y) = (number()?, number()?, number()?);
         let kind = match kind {
             "note" => Kind::Note,
+            "picture" => {
+                let name = words.next()?;
+                Kind::Picture(PictureSize::ALL.into_iter().find(|s| s.name() == name)?)
+            }
             _ => return None,
         };
         let id = id.try_into().ok()?;
@@ -58,6 +82,10 @@ impl Store {
 
     fn note(&self, id: u32) -> PathBuf {
         self.folder.join(format!("note-{id}.txt"))
+    }
+
+    pub fn picture(&self, id: u32) -> PathBuf {
+        self.folder.join(format!("picture-{id}.png"))
     }
 
     /// An error means the list exists but can't be read, so it must not be replaced.
@@ -131,6 +159,7 @@ impl Store {
     pub fn delete_files(&self, card: Card) -> io::Result<()> {
         let file = match card.kind {
             Kind::Note => self.note(card.id),
+            Kind::Picture(_) => self.picture(card.id),
         };
         or_missing(fs::remove_file(file)).map(|_| ())
     }
@@ -189,7 +218,16 @@ mod tests {
         let store = &folder.0;
         assert_eq!(store.load().unwrap(), []);
         assert!(!store.folder.exists(), "no cards, no folder");
-        let cards = [note(1, 20, 30), note(7, -5, 4000)];
+        let mut cards = vec![note(1, 20, 30), note(7, -5, 4000)];
+        for (id, size) in (10..).zip(PictureSize::ALL) {
+            let kind = Kind::Picture(size);
+            cards.push(Card {
+                id,
+                kind,
+                x: 3,
+                y: 4,
+            });
+        }
         store.save(&cards).unwrap();
         assert_eq!(store.load().unwrap(), cards);
         for text in [
@@ -208,7 +246,7 @@ mod tests {
         let store = &folder.0;
         store.write_note(3, "important").unwrap();
         store.write_note(4, "").unwrap();
-        let text = "note 1 10 20\nnote x 1 1\nnote 2 5\n\u{0}\u{0}\nclock 9 1 1\nnote 1 99 99\nnote 5 1 2\n";
+        let text = "note 1 10 20\nnote x 1 1\nnote 2 5\n\u{0}\u{0}\nclock 9 1 1\npicture 6 1 1\npicture 7 1 1 Huge\nnote 1 99 99\nnote 5 1 2\n";
         fs::write(store.list(), text).unwrap();
         let cards = store.load().unwrap();
         assert_eq!(cards, [note(1, 10, 20), note(5, 1, 2), note(3, 0, 0)]);

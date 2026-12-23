@@ -1,6 +1,7 @@
 //! The desktop cards: which there are, where they are, and what the mouse does to them.
 
 use std::io;
+use std::process::Command;
 
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -12,14 +13,20 @@ use crate::card_window::{self, Event, Message, keep_above_desktop};
 use crate::layout::Pill;
 use crate::look::{Look, Style};
 use crate::note::{self, Edit, Note};
+use crate::picture;
 use crate::recovery;
 use crate::surface::Surface;
-use crate::widget_store::{Card, Kind, Store};
+use crate::widget_store::{Card, Kind, PictureSize, Store};
+
+/// The dialog for choosing a picture is closed; WPARAM is 1 if there is a new picture.
+pub const PICKED: u32 = WM_APP + 10;
 
 /// Sizes at 100% scaling.
 const NOTE: SIZE = SIZE { cx: 230, cy: 210 };
 const STRIP: i32 = 26;
 const MARGIN: i32 = 12;
+/// Narrower pictures get bars beside them, so there is something to grab.
+const NARROWEST: i32 = 40;
 const RADIUS: i32 = 14;
 const GAP: i32 = 16;
 /// A hand that clicks moves a little too.
@@ -31,6 +38,9 @@ pub struct Widgets {
     /// `None` until the list was read. It must not be replaced before that.
     cards: Option<Vec<CardWindow>>,
     drag: Option<Drag>,
+    /// The number of the card a picture is being chosen for. A new card isn't there yet.
+    picking: Option<u32>,
+    look: Look,
     /// The list on disk is older than the cards; tried again with every `show`.
     is_unsaved: bool,
     /// Cards whose files go once the list no longer names them.
@@ -52,6 +62,8 @@ impl Widgets {
             store: Store::new(recovery::data_folder().join("widgets")),
             cards: None,
             drag: None,
+            picking: None,
+            look: Look::default(),
             is_unsaved: false,
             removed: vec![],
         }
@@ -59,7 +71,8 @@ impl Widgets {
 
     /// Brings every card up to date; without cards it does nothing. `area` is the free part of
     /// the screen.
-    pub fn show(&mut self, area: RECT) {
+    pub fn show(&mut self, look: Look, area: RECT) {
+        self.look = look;
         self.load();
         if self.is_unsaved {
             self.save_list();
@@ -71,7 +84,7 @@ impl Widgets {
         }
         for card in &mut *cards {
             // A failed paint is tried again with the next change, or by the safety timer.
-            _ = card.draw();
+            _ = card.draw(look, &self.store);
             if dragged != Some(card.surface.paint) {
                 let wanted = POINT {
                     x: card.card.x,
@@ -118,16 +131,15 @@ impl Widgets {
         }
     }
 
-    pub fn add_note(&mut self, area: RECT) -> io::Result<()> {
-        self.load();
-        let Some(cards) = &mut self.cards else {
-            return Err(io::ErrorKind::Other.into());
-        };
+    fn free_id(&self) -> io::Result<u32> {
+        let cards = self.cards.as_ref().ok_or(io::ErrorKind::Other)?;
         let known: Vec<Card> = cards.iter().map(|c| c.card).collect();
         let id = self.store.free_id(&known)?;
-        // Also shows whether notes can be saved at all, before anything is typed.
-        self.store.write_note(id, "")?;
-        let kind = Kind::Note;
+        Ok(self.picking.map_or(id, |picking| id.max(picking + 1)))
+    }
+
+    /// The files of the card must be there already.
+    fn add(&mut self, id: u32, kind: Kind, area: RECT) -> Result<&mut CardWindow> {
         let card = Card {
             id,
             kind,
@@ -135,23 +147,92 @@ impl Widgets {
             y: 0,
         };
         let mut new = CardWindow::create(self.owner, card, &self.store)?;
-        new.draw()?;
+        new.draw(self.look, &self.store)?;
+        let cards = self.cards.get_or_insert_default();
         let taken: Vec<RECT> = cards.iter().map(CardWindow::rect).collect();
         let place = free_place(&taken, new.size, area, GAP * new.dpi() / 96);
         (new.card.x, new.card.y) = (place.x, place.y);
-        let window = new.surface.paint;
         cards.push(new);
-        self.save_list();
-        self.show(area);
-        if let Some(new) = self.find(window) {
-            new.note.start_typing();
+        self.is_unsaved = true;
+        self.show(self.look, area);
+        let last = self.cards.as_mut().and_then(|cards| cards.last_mut());
+        last.ok_or_else(|| E_UNEXPECTED.into())
+    }
+
+    pub fn add_note(&mut self, area: RECT) -> io::Result<()> {
+        self.load();
+        let id = self.free_id()?;
+        // Also shows whether notes can be saved at all, before anything is typed.
+        self.store.write_note(id, "")?;
+        if let Body::Note { note, .. } = &self.add(id, Kind::Note, area)?.body {
+            note.start_typing();
         }
         Ok(())
     }
 
+    pub fn is_picking(&self) -> bool {
+        self.picking.is_some()
+    }
+
+    /// Opens the file dialog, for a new card or for one that is there. `PICKED` follows.
+    pub fn pick_picture(&mut self, window: Option<HWND>) -> io::Result<()> {
+        if self.is_picking() {
+            return Ok(());
+        }
+        self.load();
+        let id = match window {
+            Some(window) => match self.find(window) {
+                Some(card) => card.card.id,
+                None => return Ok(()),
+            },
+            None => self.free_id()?,
+        };
+        let path = self.store.picture(id);
+        let program = std::env::current_exe()?;
+        let mut dialog = Command::new(program).arg(picture::PICK).arg(path).spawn()?;
+        // Without this the dialog may open behind the other windows.
+        unsafe { _ = AllowSetForegroundWindow(dialog.id()) };
+        self.picking = Some(id);
+        // The window handle as a number, because `HWND` can't cross threads.
+        let owner = self.owner.0 as isize;
+        std::thread::spawn(move || {
+            let is_new = dialog.wait().is_ok_and(|status| status.success());
+            let owner = Some(HWND(owner as *mut _));
+            let is_new = WPARAM(is_new.into());
+            unsafe { _ = PostMessageW(owner, PICKED, is_new, LPARAM(0)) };
+        });
+        Ok(())
+    }
+
+    pub fn picked(&mut self, is_new: bool, area: RECT) {
+        let Some(id) = self.picking.take().filter(|_| is_new) else {
+            return;
+        };
+        let mut cards = self.cards.iter_mut().flatten();
+        match cards.find(|c| c.card.id == id) {
+            Some(card) => card.drawn = None,
+            // Fails only if Windows refuses a window.
+            None => _ = self.add(id, Kind::Picture(PictureSize::Medium), area),
+        }
+    }
+
+    pub fn set_size(&mut self, window: HWND, size: PictureSize) {
+        if let Some(card) = self.find(window) {
+            card.card.kind = Kind::Picture(size);
+            self.is_unsaved = true;
+        }
+    }
+
+    /// Whether removing the card would lose something typed.
     pub fn has_text(&mut self, window: HWND) -> bool {
-        let card = self.find(window);
-        card.is_some_and(|c| c.is_unreadable || !c.note.text().trim().is_empty())
+        match self.find(window).map(|c| &c.body) {
+            Some(Body::Note {
+                note,
+                is_unreadable,
+                ..
+            }) => *is_unreadable || !note.text().trim().is_empty(),
+            _ => false,
+        }
     }
 
     pub fn remove(&mut self, window: HWND) {
@@ -164,8 +245,8 @@ impl Widgets {
     }
 
     pub fn edit(&mut self, window: HWND, action: Edit) {
-        if let Some(card) = self.find(window) {
-            card.note.edit(action);
+        if let Some(Body::Note { note, .. }) = self.find(window).map(|c| &c.body) {
+            note.edit(action);
         }
     }
 
@@ -183,7 +264,7 @@ impl Widgets {
                 let mut cards = self.cards.iter_mut().flatten();
                 if let Some(card) = cards.find(|c| c.surface.paint == message.card) {
                     card.save_note(store);
-                    _ = card.draw();
+                    _ = card.draw(self.look, store);
                 }
             }
             Event::Menu => {}
@@ -243,37 +324,55 @@ fn mouse() -> POINT {
     at
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Everything the painted card depends on.
+#[derive(Clone, Copy, PartialEq)]
 struct Drawn {
     dpi: i32,
+    kind: Kind,
+    look: Option<Look>,
     is_save_failing: bool,
+}
+
+enum Body {
+    Note {
+        note: Note,
+        is_unreadable: bool,
+        is_save_failing: bool,
+    },
+    Picture,
 }
 
 struct CardWindow {
     card: Card,
     surface: Surface,
-    note: Note,
+    body: Body,
     size: SIZE,
     /// Where it is now; `card` has where the user wants it.
     at: POINT,
     drawn: Option<Drawn>,
-    is_unreadable: bool,
-    is_save_failing: bool,
 }
 
 impl CardWindow {
     fn create(owner: HWND, card: Card, store: &Store) -> Result<Self> {
         let surface = card_window::create(owner)?;
-        let text = store.read_note(card.id).ok();
+        let body = match card.kind {
+            Kind::Note => {
+                let text = store.read_note(card.id).ok();
+                Body::Note {
+                    note: Note::create(surface.paint, text.as_deref())?,
+                    is_unreadable: text.is_none(),
+                    is_save_failing: false,
+                }
+            }
+            Kind::Picture(_) => Body::Picture,
+        };
         Ok(Self {
-            note: Note::create(surface.paint, text.as_deref())?,
             card,
             surface,
+            body,
             size: SIZE::default(),
             at: POINT::default(),
             drawn: None,
-            is_unreadable: text.is_none(),
-            is_save_failing: false,
         })
     }
 
@@ -281,8 +380,16 @@ impl CardWindow {
         unsafe { GetDpiForWindow(self.surface.paint) as i32 }
     }
 
-    fn windows(&self) -> [HWND; 2] {
-        [self.note.window, self.surface.paint]
+    /// The window that is typed on, in front of the painted card.
+    fn inner(&self) -> Option<HWND> {
+        match &self.body {
+            Body::Note { note, .. } => Some(note.window),
+            Body::Picture => None,
+        }
+    }
+
+    fn windows(&self) -> impl Iterator<Item = HWND> {
+        self.inner().into_iter().chain([self.surface.paint])
     }
 
     fn rect(&self) -> RECT {
@@ -290,68 +397,59 @@ impl CardWindow {
     }
 
     fn save_note(&mut self, store: &Store) {
-        if self.note.is_changed() {
-            self.is_save_failing = store.write_note(self.card.id, &self.note.text()).is_err();
-            if !self.is_save_failing {
-                self.note.mark_saved();
+        if let Body::Note {
+            note,
+            is_save_failing,
+            ..
+        } = &mut self.body
+            && note.is_changed()
+        {
+            *is_save_failing = store.write_note(self.card.id, &note.text()).is_err();
+            if !*is_save_failing {
+                note.mark_saved();
             }
         }
     }
 
     /// Redraws only when something visible changed.
-    fn draw(&mut self) -> Result<()> {
+    fn draw(&mut self, look: Look, store: &Store) -> Result<()> {
+        let is_save_failing = matches!(
+            self.body,
+            Body::Note {
+                is_save_failing: true,
+                ..
+            }
+        );
         let wanted = Drawn {
             dpi: self.dpi(),
-            is_save_failing: self.is_save_failing,
+            kind: self.card.kind,
+            look: (self.card.kind != Kind::Note).then_some(look),
+            is_save_failing,
         };
         if self.drawn == Some(wanted) {
             return Ok(());
         }
-        let px = |v: i32| v * wanted.dpi / 96;
+        let canvas = match self.card.kind {
+            Kind::Note => draw_note(wanted.dpi, is_save_failing)?,
+            Kind::Picture(size) => draw_picture(self.card.id, size, look, wanted.dpi, store)?,
+        };
         self.size = SIZE {
-            cx: px(NOTE.cx),
-            cy: px(NOTE.cy),
+            cx: canvas.width,
+            cy: canvas.height,
         };
-        let mut canvas = Canvas::new(self.size.cx, self.size.cy);
-        let whole = Pill {
-            left: 0,
-            top: 0,
-            right: self.size.cx,
-            bottom: self.size.cy,
-        };
-        let paper = Look {
-            style: Style::Opaque,
-            color: note::PAPER,
-            opacity: 100,
-        };
-        canvas.fill(&[whole], px(RADIUS), paper);
-        let (text, font) = if self.is_save_failing {
-            ("Not saved, trying again...", Font::new(px(12), true))
-        } else {
-            // Two lines that say "drag me here".
-            ("\u{E76F}", Font::symbols(px(14)))
-        };
-        let width = font.width(text).min(self.size.cx - 2 * px(MARGIN));
-        let left = (self.size.cx - width) / 2;
-        let strip = Pill {
-            left,
-            top: 0,
-            right: left + width,
-            bottom: px(STRIP),
-        };
-        let shade = note::INK.mix(note::PAPER, if self.is_save_failing { 0 } else { 45 });
-        canvas.text_in(text, &font, strip, shade)?;
         self.surface.draw(self.at, &canvas)?;
-        if self.drawn.map(|d| d.dpi) != Some(wanted.dpi) {
+        if let Body::Note { note, .. } = &mut self.body
+            && self.drawn.map(|d| d.dpi) != Some(wanted.dpi)
+        {
+            let px = |v: i32| v * wanted.dpi / 96;
             let height = self.size.cy - px(STRIP) - px(MARGIN);
-            let width = self.size.cx - 2 * px(MARGIN);
-            self.note.resize(width, height, wanted.dpi)?;
+            note.resize(self.size.cx - 2 * px(MARGIN), height, wanted.dpi)?;
         }
         self.drawn = Some(wanted);
         Ok(())
     }
 
-    fn note_place(&self) -> POINT {
+    fn inner_place(&self) -> POINT {
         let dpi = self.dpi();
         POINT {
             x: self.at.x + MARGIN * dpi / 96,
@@ -360,24 +458,100 @@ impl CardWindow {
     }
 
     fn move_to(&mut self, at: POINT) {
-        if self.at != at {
-            self.at = at;
-            // A failed move is made up for by the next one.
-            _ = self.surface.move_to(at);
-            let inner = self.note_place();
+        if self.at == at {
+            return;
+        }
+        self.at = at;
+        // A failed move is made up for by the next one.
+        _ = self.surface.move_to(at);
+        if let Some(inner) = self.inner() {
+            let place = self.inner_place();
             let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
-            unsafe { _ = SetWindowPos(self.note.window, None, inner.x, inner.y, 0, 0, flags) };
+            unsafe { _ = SetWindowPos(inner, None, place.x, place.y, 0, 0, flags) };
         }
     }
 
     /// Shows the card right behind `front`.
     fn place(&mut self, front: HWND) -> Result<()> {
-        let inner = self.note_place();
-        let flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
-        let window = self.note.window;
-        unsafe { SetWindowPos(window, Some(front), inner.x, inner.y, 0, 0, flags)? };
-        self.surface.place(window, self.at)
+        let mut front = front;
+        if let Some(inner) = self.inner() {
+            let place = self.inner_place();
+            let flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            unsafe { SetWindowPos(inner, Some(front), place.x, place.y, 0, 0, flags)? };
+            front = inner;
+        }
+        self.surface.place(front, self.at)
     }
+}
+
+fn whole(canvas: &Canvas) -> Pill {
+    Pill {
+        left: 0,
+        top: 0,
+        right: canvas.width,
+        bottom: canvas.height,
+    }
+}
+
+fn draw_note(dpi: i32, is_save_failing: bool) -> Result<Canvas> {
+    let px = |v: i32| v * dpi / 96;
+    let mut canvas = Canvas::new(px(NOTE.cx), px(NOTE.cy));
+    let paper = Look {
+        style: Style::Opaque,
+        color: note::PAPER,
+        opacity: 100,
+    };
+    canvas.fill(&[whole(&canvas)], px(RADIUS), paper);
+    let (text, font, faded) = if is_save_failing {
+        ("Not saved, trying again...", Font::new(px(12), true), 0)
+    } else {
+        // Two lines that say "drag me here".
+        ("\u{E76F}", Font::symbols(px(14)), 45)
+    };
+    let width = font.width(text).min(canvas.width - 2 * px(MARGIN));
+    let left = (canvas.width - width) / 2;
+    let strip = Pill {
+        left,
+        top: 0,
+        right: left + width,
+        bottom: px(STRIP),
+    };
+    canvas.text_in(text, &font, strip, note::INK.mix(note::PAPER, faded))?;
+    Ok(canvas)
+}
+
+fn draw_picture(id: u32, size: PictureSize, look: Look, dpi: i32, store: &Store) -> Result<Canvas> {
+    let px = |v: i32| v * dpi / 96;
+    let longest = px(match size {
+        PictureSize::Small => 160,
+        PictureSize::Medium => 260,
+        PictureSize::Large => 400,
+    });
+    let picture = picture::read(&store.picture(id), |own| picture::fit(own, longest));
+    let (width, height) = match &picture {
+        Ok(picture) => (picture.width, picture.height),
+        Err(_) => (longest, longest * 3 / 4),
+    };
+    let mut canvas = Canvas::new(width.max(px(NARROWEST)), height.max(px(NARROWEST)));
+    let area = whole(&canvas);
+    if (canvas.width, canvas.height) != (width, height) || picture.is_err() {
+        canvas.fill(&[area], px(RADIUS), look);
+    }
+    match picture {
+        Ok(picture) => {
+            let corner = ((canvas.width - width) / 2, (canvas.height - height) / 2);
+            canvas.picture(&picture, corner, &area, px(RADIUS));
+        }
+        // The stored copy is gone or damaged; the menu offers to choose another one.
+        Err(_) => {
+            let symbol = "\u{E91B}";
+            let font = Font::symbols(px(32));
+            let room = font.width(symbol);
+            let left = (canvas.width - room) / 2;
+            canvas.text(symbol, &font, left, room, look.color.contrast())?;
+        }
+    }
+    Ok(canvas)
 }
 
 fn rect_at(at: POINT, size: SIZE) -> RECT {

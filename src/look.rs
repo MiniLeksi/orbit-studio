@@ -38,6 +38,15 @@ impl Color {
         u32::from(self.red) * 3 + u32::from(self.green) * 6 + u32::from(self.blue) > 1275
     }
 
+    /// For text on top of it.
+    pub fn contrast(self) -> Self {
+        if self.is_light() {
+            Self::new(0x1A, 0x1A, 0x1A)
+        } else {
+            Self::new(0xFF, 0xFF, 0xFF)
+        }
+    }
+
     /// Moves towards `other`; 0 stays, 100 arrives.
     pub fn mix(self, other: Self, percent: u32) -> Self {
         let blend = |a: u8, b: u8| {
@@ -203,5 +212,11 @@ mod tests {
         };
         assert_eq!(look(Style::Opaque).alpha(), 1.0);
         assert_eq!(look(Style::Blur).alpha(), 0.4);
+    }
+
+    #[test]
+    fn text_contrasts_with_what_is_behind_it() {
+        assert!(Color::new(0xFF, 0xF0, 0xC0).contrast().red < 0x40);
+        assert!(Color::new(0x2D, 0x10, 0x60).contrast().red > 0xC0);
     }
 }
