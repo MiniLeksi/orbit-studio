@@ -34,10 +34,20 @@ status: approved
 ## Design
 - **One window per card**, drawn like the top bar. Drawing happens only when something changes.
 - **Note:** a small window that holds the standard Windows text field. That gives typing in every language, selection, clipboard and undo without own code. Its color is solid, because this text field can't be see-through.
-- **Music:** the listener from I-001 also reads the cover, once per song, on its own thread, and keeps only the scaled copy.
+- **Music:** the listener from I-001 also reads the cover after each change, on its own thread, decodes it only if it is a different one, and keeps only the scaled copy. It runs while the top bar or the card shows the music.
 - **Pictures:** decoded and scaled by Windows (WIC). Only the scaled copy stays in memory.
 - **Storage:** a `widgets` folder beside the settings: one list with kind, place and size of each card, one text file per note and one image per picture. Files are written next to the old one and then swapped, so a crash leaves the old or the new version.
 - **Order of building:** cards that move and remember their place, together with the note; then the picture; then the music card.
+
+## Results (2026-12-23, real mouse and keyboard, full program, separate data folder)
+- One card of each kind while a song plays: 24 MB, and 16 ms of CPU time in 10 seconds. A song change with a new cover costs about 40 ms.
+- Choosing pictures leaves 0.4 MB behind, because the file dialog runs in a second copy that ends.
+- Notes: Latin, Cyrillic, Japanese and emoji are the same after a restart, also when typed right before closing. A failed save kept the old file and the new text, and was made up for by itself.
+- Pictures: PNG, JPEG, BMP and GIF; a photo from a phone held sideways is turned upright; a broken file adds nothing; the card survives deleting the original.
+- Music: covers of any shape, a cover that is broken or above 8 MB is left out, buttons reach the player once each, a button that isn't allowed does nothing. Tested with a stand-in player, not with real music apps.
+- Win+D: the cards stay visible, and lie directly above the desktop again afterwards.
+- If the program starts while the desktop is shown, the cards can take up to two seconds to appear.
+- Not tried: a real Explorer restart, a changed resolution or scaling, signing out with unsaved text.
 
 ## Flagged concerns
 1. Win+D (R-4) hides ordinary windows, also when they belong to the desktop window. **Solved** in a test on 2026-12-23: Windows brings the window with the desktop icons to the front, and a card placed directly above it stays visible. That change of the front window is an event the program already receives (125 ms after the request in the test).
@@ -46,6 +56,10 @@ status: approved
 
 ## Decisions
 - A note asks before it is removed, the other cards don't: only a note holds something that can't be added again.
+- A card that is added while a window covers its place doesn't take the keyboard, or the owner would type unseen. A short message at the tray icon tells where it is.
+- When a game changes the resolution, cards move onto the screen but keep their saved place, and return to it afterwards.
+- A note whose line in the list is damaged comes back from its text file.
+- A save that fails is shown on the note itself and repeated every second, instead of a message box while typing.
 - Pictures are copied in small form, not linked, so a moved file doesn't leave an empty card.
 
 ## Open questions carried from intent.md

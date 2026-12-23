@@ -46,6 +46,8 @@ pub struct Widgets {
     playing: Playing,
     /// The button of the music card under the mouse.
     hovered: Option<Button>,
+    /// A card was just added behind another window, where the user can't see it.
+    is_new_covered: bool,
     /// The list on disk is older than the cards; tried again with every `show`.
     is_unsaved: bool,
     /// Cards whose files go once the list no longer names them.
@@ -71,6 +73,7 @@ impl Widgets {
             look: Look::default(),
             playing: Playing::default(),
             hovered: None,
+            is_new_covered: false,
             is_unsaved: false,
             removed: vec![],
         }
@@ -177,7 +180,9 @@ impl Widgets {
         self.is_unsaved = true;
         self.refresh(area);
         let last = self.cards.as_mut().and_then(|cards| cards.last_mut());
-        last.ok_or_else(|| E_UNEXPECTED.into())
+        let last = last.ok_or(E_UNEXPECTED)?;
+        self.is_new_covered = last.is_covered();
+        Ok(last)
     }
 
     pub fn add_note(&mut self, area: RECT) -> io::Result<()> {
@@ -185,10 +190,18 @@ impl Widgets {
         let id = self.free_id()?;
         // Also shows whether notes can be saved at all, before anything is typed.
         self.store.write_note(id, "")?;
-        if let Body::Note { note, .. } = &self.add(id, Kind::Note, area)?.body {
+        let card = self.add(id, Kind::Note, area)?;
+        if let Body::Note { note, .. } = &card.body
+            && !card.is_covered()
+        {
             note.start_typing();
         }
         Ok(())
+    }
+
+    /// True once after a card was added out of sight.
+    pub fn take_covered_news(&mut self) -> bool {
+        std::mem::take(&mut self.is_new_covered)
     }
 
     fn music(&self) -> Option<&CardWindow> {
@@ -472,6 +485,15 @@ impl CardWindow {
 
     fn rect(&self) -> RECT {
         rect_at(self.at, self.size)
+    }
+
+    fn is_covered(&self) -> bool {
+        let center = POINT {
+            x: self.at.x + self.size.cx / 2,
+            y: self.at.y + self.size.cy / 2,
+        };
+        let seen = unsafe { GetAncestor(WindowFromPoint(center), GA_ROOT) };
+        self.windows().all(|window| window != seen)
     }
 
     fn save_note(&mut self, store: &Store) {

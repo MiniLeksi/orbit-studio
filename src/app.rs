@@ -290,6 +290,10 @@ impl App {
         self.follow_media();
         let playing = self.playing();
         self.widgets.show(self.settings.look, playing, area);
+        if self.widgets.take_covered_news() {
+            self.tray_icon
+                .tell("Your new card is on the desktop. Win+D shows it.");
+        }
     }
 
     fn show_top_bar(&mut self) {

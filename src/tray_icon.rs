@@ -39,6 +39,17 @@ impl TrayIcon {
         self.is_shown = unsafe { Shell_NotifyIconW(NIM_ADD, &data) }.as_bool();
     }
 
+    /// Shows a short message that goes away by itself, unless the user switched those off.
+    pub fn tell(&self, text: &str) {
+        let mut data = self.data();
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+        for (to, from) in data.szInfo.iter_mut().zip(text.encode_utf16()) {
+            *to = from;
+        }
+        unsafe { _ = Shell_NotifyIconW(NIM_MODIFY, &data) };
+    }
+
     /// Adding fails while Explorer is still starting, such as right after signing in.
     pub fn retry(&mut self) {
         if !self.is_shown {
