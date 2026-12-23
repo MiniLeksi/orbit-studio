@@ -2,8 +2,11 @@
 
 mod app;
 mod backdrop;
+mod icon_meter;
 mod layout;
 mod recovery;
+mod screen;
+mod settings;
 mod taskbar;
 mod tray_icon;
 

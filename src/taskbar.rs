@@ -3,9 +3,7 @@
 use std::ffi::c_void;
 
 use windows::Win32::Foundation::*;
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -57,10 +55,9 @@ pub struct Taskbar {
     pub window: HWND,
     start: HWND,
     task_area: HWND,
-    icon_list: HWND,
+    pub icon_list: HWND,
     tray: HWND,
     clock: HWND,
-    automation: IUIAutomation,
 }
 
 impl Taskbar {
@@ -75,7 +72,6 @@ impl Taskbar {
             icon_list: child(task_area, w!("MSTaskListWClass"))?,
             tray,
             clock: child(tray, w!("TrayClockWClass"))?,
-            automation: unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL)? },
         })
     }
 
@@ -123,24 +119,6 @@ impl Taskbar {
             .collect();
         parts.sort_by_key(|h| window_rect(*h).left);
         parts
-    }
-
-    /// The icon list window is always as wide as the bar, so the icons themselves are measured.
-    pub fn icons_width(&self) -> Result<i32> {
-        unsafe {
-            let list = self.automation.ElementFromHandle(self.icon_list)?;
-            let icons =
-                list.FindAll(TreeScope_Children, &self.automation.CreateTrueCondition()?)?;
-            let mut span: Option<(i32, i32)> = None;
-            for i in 0..icons.Length()? {
-                let r = icons.GetElement(i)?.CurrentBoundingRectangle()?;
-                if r.right > r.left {
-                    let (left, right) = span.unwrap_or((r.left, r.right));
-                    span = Some((left.min(r.left), right.max(r.right)));
-                }
-            }
-            Ok(span.map_or(0, |(left, right)| right - left))
-        }
     }
 
     pub fn measure(&self, icons_width: i32) -> Measured {
@@ -217,16 +195,36 @@ impl Taskbar {
             x += width(h);
         }
         set_accent(self.window, ACCENT_DISABLED);
+        set_auto_hide(original.appbar_state & ABS_AUTOHIDE != 0);
         unsafe {
             if original.clock_visible {
-                _ = ShowWindowAsync(self.clock, SW_SHOWNA);
+                _ = ShowWindow(self.clock, SW_SHOWNA);
             }
-            if appbar(ABM_GETSTATE, 0) as u32 != original.appbar_state {
-                appbar(ABM_SETSTATE, original.appbar_state);
-            }
+            // Explorer shrinks a hidden clock to nothing whenever it rearranges the tray, and only
+            // a settings change makes it measure the clock again.
+            _ = SendMessageTimeoutW(
+                self.window,
+                WM_SETTINGCHANGE,
+                WPARAM(0),
+                LPARAM(w!("TraySettings").as_ptr() as isize),
+                SMTO_ABORTIFHUNG,
+                1000,
+                None,
+            );
             // Explorer redraws its own background when told the theme changed.
             _ = PostMessageW(Some(self.window), WM_THEMECHANGED, WPARAM(0), LPARAM(0));
         }
+    }
+}
+
+/// Windows' own auto-hide: it slides the taskbar away and gives its space to other windows.
+pub fn set_auto_hide(on: bool) {
+    let is_on = appbar(ABM_GETSTATE, 0) as u32 & ABS_AUTOHIDE != 0;
+    if is_on != on {
+        appbar(
+            ABM_SETSTATE,
+            if on { ABS_AUTOHIDE } else { ABS_ALWAYSONTOP },
+        );
     }
 }
 

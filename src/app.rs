@@ -10,12 +10,23 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Result, w};
 
 use crate::backdrop::Backdrop;
+use crate::icon_meter::IconMeter;
+use crate::layout::{self, Layout};
 use crate::recovery;
-use crate::taskbar::{Taskbar, window_rect};
+use crate::screen::{self, DockState};
+use crate::settings::{self, Settings};
+use crate::taskbar::{Taskbar, set_auto_hide, window_rect};
 use crate::tray_icon::{self, Command, TrayIcon};
 
 const SYNC: u32 = WM_APP + 2;
+/// Another window was opened, closed, maximized or brought to the front.
+const WINDOWS_CHANGED: u32 = WM_APP + 3;
+/// The icon meter has an answer; WPARAM is the width.
+const ICONS_MEASURED: u32 = WM_APP + 4;
 const SAFETY_TIMER: usize = 1;
+const SETTLED_TIMER: usize = 2;
+/// Slide steps come about 15 ms apart; a longer pause means the slide is over.
+const SETTLED_AFTER_MS: u32 = 50;
 /// Catches the few changes Windows sends no event for.
 const SAFETY_INTERVAL_MS: u32 = 2000;
 
@@ -23,6 +34,7 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static MAIN_WINDOW: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     static SYNC_PENDING: Cell<bool> = const { Cell::new(false) };
+    static WINDOWS_PENDING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Runs `f` unless the app is already busy further up the stack: calls into Explorer can
@@ -41,22 +53,59 @@ fn with_app(f: impl FnOnce(&mut App)) -> bool {
 
 struct App {
     taskbar: Option<Taskbar>,
-    hook: HWINEVENTHOOK,
+    taskbar_events: Option<EventHook>,
+    /// Foreground and minimize changes of every window.
+    _window_events: [EventHook; 2],
+    /// Size changes of the window in front; following every window would be costly.
+    front_events: Option<(HWND, EventHook)>,
     backdrop: Backdrop,
     tray_icon: TrayIcon,
     state_file: PathBuf,
-    icons_width: i32,
+    settings_file: PathBuf,
+    settings: Settings,
+    dock: DockState,
+    /// What we last told Explorer; `None` until the first time.
+    auto_hide: Option<bool>,
+    icon_meter: IconMeter,
+    /// `None` until the first measurement arrives.
+    icons_width: Option<i32>,
+    layout: Option<Layout>,
+    /// Where the taskbar was at the last sync; a change means it is sliding.
+    bar_top: i32,
 }
 
 impl App {
     fn create(window: HWND) -> Result<Self> {
+        let settings_file = settings::default_path();
         let mut app = Self {
             taskbar: None,
-            hook: HWINEVENTHOOK::default(),
+            taskbar_events: None,
+            _window_events: [
+                EventHook::new(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    0,
+                    on_window_event,
+                ),
+                EventHook::new(
+                    EVENT_SYSTEM_MINIMIZESTART,
+                    EVENT_SYSTEM_MINIMIZEEND,
+                    0,
+                    on_window_event,
+                ),
+            ],
+            front_events: None,
+            settings: Settings::load(&settings_file),
+            settings_file,
+            dock: DockState::Shown,
+            auto_hide: None,
             backdrop: Backdrop::create()?,
             tray_icon: TrayIcon::create(window)?,
             state_file: recovery::default_path(),
-            icons_width: 0,
+            icon_meter: IconMeter::start(window, ICONS_MEASURED),
+            icons_width: None,
+            layout: None,
+            bar_top: 0,
         };
         app.take_over(Taskbar::find()?)?;
         Ok(app)
@@ -69,32 +118,63 @@ impl App {
         } else {
             recovery::save(&self.state_file, taskbar.original())?;
         }
-        self.watch(taskbar.thread_id());
+        self.taskbar_events = Some(EventHook::new(
+            EVENT_OBJECT_CREATE,
+            EVENT_OBJECT_LOCATIONCHANGE,
+            taskbar.thread_id(),
+            on_taskbar_event,
+        ));
         self.taskbar = Some(taskbar);
+        self.auto_hide = None;
+        self.windows_changed();
         self.sync();
         Ok(())
     }
 
-    fn watch(&mut self, thread: u32) {
-        self.stop_watching();
-        self.hook = unsafe {
-            SetWinEventHook(
-                EVENT_OBJECT_CREATE,
-                EVENT_OBJECT_LOCATIONCHANGE,
-                None,
-                Some(on_taskbar_event),
-                0,
-                thread,
-                WINEVENT_OUTOFCONTEXT,
-            )
+    fn windows_changed(&mut self) {
+        self.follow_front_window();
+        let dock = screen::dock_state(self.settings.when_maximized, screen::observe());
+        let auto_hide = match dock {
+            DockState::Shown => Some(false),
+            DockState::SlidAway => Some(true),
+            // Windows already puts the taskbar behind the app; changing auto-hide now would
+            // only resize the windows underneath.
+            DockState::Covered => self.auto_hide,
         };
+        // Even reading the state waits for Explorer, which would freeze the pills mid-slide.
+        if self.taskbar.is_some() && self.auto_hide != auto_hide {
+            if let Some(on) = auto_hide {
+                set_auto_hide(on);
+            }
+            self.auto_hide = auto_hide;
+        }
+        if self.dock != dock {
+            self.dock = dock;
+            self.sync();
+        }
     }
 
-    fn stop_watching(&mut self) {
-        if !self.hook.is_invalid() {
-            unsafe { _ = UnhookWinEvent(self.hook) };
-            self.hook = HWINEVENTHOOK::default();
+    fn follow_front_window(&mut self) {
+        let front = unsafe { GetForegroundWindow() };
+        if self.front_events.as_ref().map(|(h, _)| *h) == Some(front) {
+            return;
         }
+        let thread = unsafe { GetWindowThreadProcessId(front, None) };
+        // Thread 0 would mean every thread.
+        self.front_events = (thread != 0).then(|| {
+            let location = EVENT_OBJECT_LOCATIONCHANGE;
+            (
+                front,
+                EventHook::new(location, location, thread, on_window_event),
+            )
+        });
+    }
+
+    fn apply(&mut self, settings: Settings) {
+        self.settings = settings;
+        // If saving fails the choice still applies until the app closes.
+        _ = settings.save(&self.settings_file);
+        self.windows_changed();
     }
 
     fn sync(&mut self) {
@@ -104,15 +184,53 @@ impl App {
             self.taskbar = None;
             return;
         }
-        // Explorer can be too busy to answer; the last known width is the best guess then.
-        self.icons_width = taskbar.icons_width().unwrap_or(self.icons_width);
+        let bar = window_rect(taskbar.window);
+        if self.layout.is_some() && bar.top != self.bar_top {
+            // Sliding: only the pills move along until it is over.
+            self.bar_top = bar.top;
+            self.show_pills();
+            unsafe {
+                SetTimer(
+                    Some(MAIN_WINDOW.get()),
+                    SETTLED_TIMER,
+                    SETTLED_AFTER_MS,
+                    None,
+                )
+            };
+            return;
+        }
+        self.bar_top = bar.top;
+        self.icon_meter.request(taskbar.icon_list);
+        let Some(icons_width) = self.icons_width else {
+            return;
+        };
         taskbar.make_transparent();
         taskbar.hide_clock();
-        let layout = crate::layout::arrange(taskbar.measure(self.icons_width));
+        let layout = layout::arrange(taskbar.measure(icons_width));
         taskbar.place_dock(&layout);
+        self.layout = Some(layout);
+        self.show_pills();
+    }
+
+    fn icons_measured(&mut self, width: i32) {
+        if self.icons_width != Some(width) {
+            self.icons_width = Some(width);
+            self.sync();
+        }
+    }
+
+    /// Asks Explorer nothing, so it stays smooth while the taskbar slides.
+    fn show_pills(&mut self) {
+        let (Some(taskbar), Some(layout)) = (&self.taskbar, &self.layout) else {
+            return;
+        };
         let bar = window_rect(taskbar.window);
-        // A failed paint is retried on the next sync.
-        _ = self.backdrop.follow(taskbar.window, &bar, &layout);
+        if self.dock == DockState::Covered || is_slid_out(&bar) {
+            self.backdrop.hide();
+        } else {
+            // A failed paint is retried on the next sync.
+            _ = self.backdrop.follow(taskbar.window, &bar, layout);
+        }
     }
 
     fn explorer_restarted(&mut self) {
@@ -125,7 +243,7 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
-        self.stop_watching();
+        self.taskbar_events = None;
         if let Some(taskbar) = &self.taskbar {
             taskbar.restore(recovery::load(&self.state_file).unwrap_or_default());
             // If this fails the next start restores once more, which is harmless.
@@ -134,11 +252,37 @@ impl Drop for App {
     }
 }
 
-fn request_sync() {
-    if !SYNC_PENDING.replace(true) {
-        let posted = unsafe { PostMessageW(Some(MAIN_WINDOW.get()), SYNC, WPARAM(0), LPARAM(0)) };
-        if posted.is_err() {
-            SYNC_PENDING.set(false);
+type EventCallback = unsafe extern "system" fn(HWINEVENTHOOK, u32, HWND, i32, i32, u32, u32);
+
+/// Listens for window events until dropped.
+struct EventHook(HWINEVENTHOOK);
+
+impl EventHook {
+    /// If Windows refuses the hook, the safety timer still catches the changes, only later.
+    fn new(first: u32, last: u32, thread: u32, callback: EventCallback) -> Self {
+        let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+        Self(unsafe { SetWinEventHook(first, last, None, Some(callback), 0, thread, flags) })
+    }
+}
+
+impl Drop for EventHook {
+    fn drop(&mut self) {
+        unsafe { _ = UnhookWinEvent(self.0) };
+    }
+}
+
+/// Auto-hide leaves a strip of about two pixels on screen, where no pill should show.
+fn is_slid_out(bar: &RECT) -> bool {
+    let screen_bottom = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    screen_bottom - bar.top <= (bar.bottom - bar.top) / 8
+}
+
+/// Posts `message` to ourselves unless one is already waiting, so bursts of events cost one update.
+fn request(pending: &'static std::thread::LocalKey<Cell<bool>>, message: u32) {
+    if !pending.replace(true) {
+        let window = Some(MAIN_WINDOW.get());
+        if unsafe { PostMessageW(window, message, WPARAM(0), LPARAM(0)) }.is_err() {
+            pending.set(false);
         }
     }
 }
@@ -153,7 +297,21 @@ unsafe extern "system" fn on_taskbar_event(
     _: u32,
 ) {
     if object == OBJID_WINDOW.0 || object == OBJID_CLIENT.0 {
-        request_sync();
+        request(&SYNC_PENDING, SYNC);
+    }
+}
+
+unsafe extern "system" fn on_window_event(
+    _: HWINEVENTHOOK,
+    _: u32,
+    _: HWND,
+    object: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    if object == OBJID_WINDOW.0 {
+        request(&WINDOWS_PENDING, WINDOWS_CHANGED);
     }
 }
 
@@ -166,10 +324,33 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             SYNC_PENDING.set(false);
             with_app(App::sync);
         }
-        WM_TIMER => request_sync(),
+        ICONS_MEASURED => {
+            with_app(|app| app.icons_measured(w.0 as i32));
+        }
+        WINDOWS_CHANGED => {
+            WINDOWS_PENDING.set(false);
+            with_app(App::windows_changed);
+        }
+        WM_TIMER if w.0 == SETTLED_TIMER => {
+            unsafe { _ = KillTimer(Some(h), SETTLED_TIMER) };
+            request(&SYNC_PENDING, SYNC);
+        }
+        WM_TIMER => {
+            request(&WINDOWS_PENDING, WINDOWS_CHANGED);
+            request(&SYNC_PENDING, SYNC);
+        }
         tray_icon::MESSAGE if matches!(l.0 as u32, WM_RBUTTONUP | WM_LBUTTONUP) => {
-            if let Ok(Some(Command::Exit)) = tray_icon::show_menu(h) {
-                unsafe { PostQuitMessage(0) };
+            let mut settings = Settings::default();
+            if !with_app(|app| settings = app.settings) {
+                return LRESULT(0);
+            }
+            match tray_icon::show_menu(h, &settings) {
+                Ok(Some(Command::SetWhenMaximized(choice))) => {
+                    settings.when_maximized = choice;
+                    with_app(|app| app.apply(settings));
+                }
+                Ok(Some(Command::Exit)) => unsafe { PostQuitMessage(0) },
+                Ok(None) | Err(_) => {}
             }
         }
         // Another copy of the app, or the user signing out, asks us to stop.

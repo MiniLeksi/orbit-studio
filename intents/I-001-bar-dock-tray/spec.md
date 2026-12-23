@@ -40,3 +40,6 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - The dock hides by default when maximized: more usable height than the standard taskbar.
 - The dock is always a pill, also with a maximized window: the stretch looked like a glitch.
 - Corners are painted on a backdrop behind a transparent taskbar, not cut by Windows: smoother.
+- Hiding uses Windows' own auto-hide: it slides, returns at the bottom edge and frees the space for other windows.
+- The main thread never waits for Explorer during normal use: Explorer answers nothing while the taskbar slides, which made the pills appear late. Icon widths are measured on their own thread.
+- On exit Explorer is sent a tray settings change: it shrinks a hidden clock to zero width and otherwise never brings it back.

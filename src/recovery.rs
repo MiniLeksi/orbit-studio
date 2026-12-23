@@ -20,12 +20,15 @@ impl Default for Original {
     }
 }
 
-pub fn default_path() -> PathBuf {
+pub fn data_folder() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join("Orbit Studio")
-        .join("taskbar-before.txt")
+}
+
+pub fn default_path() -> PathBuf {
+    data_folder().join("taskbar-before.txt")
 }
 
 pub fn save(path: &Path, original: Original) -> io::Result<()> {

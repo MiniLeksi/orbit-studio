@@ -15,6 +15,7 @@ pub struct Backdrop {
     window: HWND,
     painted: Option<(SIZE, Layout)>,
     position: POINT,
+    shown: bool,
 }
 
 unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -53,7 +54,15 @@ impl Backdrop {
             window,
             painted: None,
             position: POINT::default(),
+            shown: false,
         })
+    }
+
+    pub fn hide(&mut self) {
+        if self.shown {
+            unsafe { _ = ShowWindow(self.window, SW_HIDE) };
+            self.shown = false;
+        }
     }
 
     pub fn follow(&mut self, taskbar: HWND, bar: &RECT, layout: &Layout) -> Result<()> {
@@ -76,7 +85,7 @@ impl Backdrop {
         }
         let moved = self.position != position;
         let above = unsafe { GetWindow(self.window, GW_HWNDPREV) }.ok();
-        if moved || above != Some(taskbar) {
+        if !self.shown || moved || above != Some(taskbar) {
             let flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
             // Inserting right after the taskbar also gives up "topmost" whenever the taskbar does.
             unsafe {
@@ -91,6 +100,7 @@ impl Backdrop {
                 )?;
             }
             self.position = position;
+            self.shown = true;
         }
         Ok(())
     }
