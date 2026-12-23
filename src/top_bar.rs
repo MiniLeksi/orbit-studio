@@ -130,6 +130,11 @@ impl TopBar {
         self.area = wanted;
     }
 
+    /// Where the bar covers other windows, or `None` while it has no space of its own.
+    pub fn reserved_area(&self) -> Option<RECT> {
+        self.is_reserved.then_some(self.area)
+    }
+
     fn appbar(&self, message: u32, area: RECT) -> (usize, RECT) {
         let mut data = APPBARDATA {
             cbSize: size_of::<APPBARDATA>() as u32,

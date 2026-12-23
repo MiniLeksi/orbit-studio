@@ -19,6 +19,7 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - **R-10:** When media is playing in an app that reports it to Windows, the top bar shall show the song with previous, play/pause and next; otherwise it shall hide the music area.
 - **R-11:** The tray menu shall offer an on/off switch for each part, the R-6/R-7 setting, the styles, "Start with Windows" and Exit.
 - **R-12:** When the program exits, it shall restore the normal taskbar. After a crash, reopening the program or restarting Explorer shall do the same.
+- **R-13:** When a normal window with a title bar lies under the top bar, it shall move below it, unless the user is dragging it. (Added in the full-day trial.)
 
 ## Flagged concerns
 1. Blur with smooth corners: solved. The blur is cut one pixel inside a painted pill whose soft edge hides the steps.
@@ -57,3 +58,5 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - Tray pill off removes only the pill behind the tray icons.
 - The Windows clock is hidden only while the top bar shows one (this narrows R-5), so there is always a clock.
 - Top bar off frees its space. The program claims and returns that space once at every start, because that makes Explorer drop a strip left by a crash.
+- Windows keeps only maximized and snapped windows clear of the top bar. A program that puts its window back at a remembered place, as Discord does, stays under it, so the app moves such windows itself (R-13). A tall window is shortened to end where the dock starts.
+- A program that puts its window straight back is moved three times and then left alone, so the two never fight over it.

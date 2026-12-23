@@ -64,7 +64,7 @@ unsafe extern "system" fn find_maximized(h: HWND, found: LPARAM) -> BOOL {
 }
 
 /// Suspended Store apps and windows on other virtual desktops count as visible but are cloaked.
-fn is_cloaked(h: HWND) -> bool {
+pub fn is_cloaked(h: HWND) -> bool {
     let mut cloaked = 0u32;
     unsafe {
         _ = DwmGetWindowAttribute(

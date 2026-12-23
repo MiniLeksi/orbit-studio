@@ -14,6 +14,7 @@ use crate::backdrop::Backdrop;
 use crate::clock;
 use crate::icon_meter::IconMeter;
 use crate::layout::{self, Layout};
+use crate::make_room::MakeRoom;
 use crate::media;
 use crate::menu::{self, Command};
 use crate::opacity_slider;
@@ -70,6 +71,7 @@ struct App {
     front_events: Option<(HWND, EventHook)>,
     backdrop: Backdrop,
     top_bar: TopBar,
+    make_room: MakeRoom,
     tray_icon: TrayIcon,
     state_file: PathBuf,
     settings_file: PathBuf,
@@ -109,6 +111,7 @@ impl App {
             front_events: None,
             backdrop: Backdrop::create(settings.look)?,
             top_bar: TopBar::create(window)?,
+            make_room: MakeRoom::default(),
             settings,
             settings_file,
             dock: DockState::Shown,
@@ -201,6 +204,23 @@ impl App {
             self.sync();
         }
         self.show_top_bar();
+        self.make_room();
+    }
+
+    /// Not while an app is fullscreen: the bar is hidden then and covers nothing.
+    fn make_room(&mut self) {
+        if self.dock != DockState::Covered
+            && let Some(bar) = self.top_bar.reserved_area()
+        {
+            self.make_room.below(bar, self.floor());
+        }
+    }
+
+    /// Where the dock starts, also while it is slid away: it comes back for windows of normal size.
+    fn floor(&self) -> i32 {
+        let bar = self.taskbar.as_ref().map(|t| window_rect(t.window));
+        let height = bar.map_or(0, |bar| bar.bottom - bar.top);
+        unsafe { GetSystemMetrics(SM_CYSCREEN) - height }
     }
 
     fn show_top_bar(&mut self) {

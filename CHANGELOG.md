@@ -18,4 +18,5 @@ last three move to `docs/changelog/vX.Y.md`.
 - **app:** on/off switch for each part ([I-001](intents/I-001-bar-dock-tray/plan.md))
 ### Changed
 ### Fixed
+- **bar:** windows that a program puts at the very top of the screen move below the bar ([I-001](intents/I-001-bar-dock-tray/plan.md))
 ### Removed

@@ -27,6 +27,9 @@ unit tests; code that talks to Windows stays in thin modules. The prototype is a
 - [x] T-8: Music with previous, play/pause and next (covers R-1 partly, R-10; test: shown and hidden states)
 - [x] T-9: On/off switch for each part, then a one-hour measurement run (covers R-11; test: every switch combination gives a valid layout)
 
+### Found in the full-day trial
+- [x] T-10: Move windows out from under the top bar (covers R-13; test: remembered split, fixed size, second screen, no endless tries)
+
 ## Risks and rollback
 - The taskbar is left in an odd state: Exit, reopening the app or restarting Explorer restores it. T-1 comes first for this reason.
 - Blur conflicts with smooth corners: see concern 1 in `spec.md`.
