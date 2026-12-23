@@ -25,6 +25,7 @@ Light Windows 10 top bar, floating dock and tray pill in one Rust program
 ## Write-back rule: nothing concluded in a chat gets lost
 Write each conclusion, **in the same turn**, into the one document where that kind of fact lives.
 No transcripts and no duplicates: link to the home instead.
+**The repository is public.** Never quote the owner's messages or stay close to their wording, in documents, commit messages, issues or PRs. Write the decision or finding in neutral words of your own, and leave out personal details and screenshots.
 
 | Concluded | Home |
 |---|---|
