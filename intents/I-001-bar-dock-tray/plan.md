@@ -1,6 +1,6 @@
 ---
 intent: I-001
-status: draft
+status: approved
 ---
 # Plan: top bar, floating dock and tray pill
 
