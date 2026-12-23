@@ -12,7 +12,7 @@ status: approved
 - **R-4:** When the desktop is shown (Win+D), the cards shall stay visible.
 - **R-5:** When the screen size or scaling changes, each card shall move back onto the screen if it would be outside.
 - **R-6:** When a card is right-clicked, a menu shall offer what applies to it, always including "Remove". Removing a note that contains text shall ask first.
-- **R-7:** The music card shall use the color and opacity chosen for the bar and dock; a picture fills its card; a note is yellow with dark text.
+- **R-7:** The music card shall use the color and opacity chosen for the bar and dock; a picture fills its card; a note has the chosen color without the opacity, with light or dark text, whichever reads better on it. A new choice shows at once.
 
 ### Music
 - **R-8:** The card shall show cover, title, artist, and previous, play/pause and next, for the same song as the top bar. Without a cover it shall show a note symbol; while nothing plays it shall say so.
@@ -33,7 +33,7 @@ status: approved
 
 ## Design
 - **One window per card**, drawn like the top bar. Drawing happens only when something changes.
-- **Note:** a small window that holds the standard Windows text field. That gives typing in every language, selection, clipboard and undo without own code. Its color is solid, because this text field can't be see-through.
+- **Note:** a small window that holds the standard Windows text field. That gives typing in every language, selection, clipboard and undo without own code. It can't be see-through, so a note has the chosen color but not the opacity.
 - **Music:** the listener from I-001 also reads the cover after each change, on its own thread, decodes it only if it is a different one, and keeps only the scaled copy. It runs while the top bar or the card shows the music.
 - **Pictures:** decoded and scaled by Windows (WIC). Only the scaled copy stays in memory.
 - **Storage:** a `widgets` folder beside the settings: one list with kind, place and size of each card, one text file per note and one image per picture. Files are written next to the old one and then swapped, so a crash leaves the old or the new version.
@@ -44,10 +44,12 @@ status: approved
 - Choosing pictures leaves 0.4 MB behind, because the file dialog runs in a second copy that ends.
 - Notes: Latin, Cyrillic, Japanese and emoji are the same after a restart, also when typed right before closing. A failed save kept the old file and the new text, and was made up for by itself.
 - Pictures: PNG, JPEG, BMP and GIF; a photo from a phone held sideways is turned upright; a broken file adds nothing; the card survives deleting the original.
-- Music: covers of any shape, a cover that is broken or above 8 MB is left out, buttons reach the player once each, a button that isn't allowed does nothing. Tested with a stand-in player, not with real music apps.
+- Music: covers of any shape, a cover that is broken or above 8 MB is left out, buttons reach the player once each, a button that isn't allowed does nothing. Tested with a stand-in player; the owner then used it with real music.
 - Win+D: the cards stay visible, and lie directly above the desktop again afterwards.
 - If the program starts while the desktop is shown, the cards can take up to two seconds to appear.
-- Not tried: a real Explorer restart, a changed resolution or scaling, signing out with unsaved text.
+- The note showed seven colors from black to white correctly, each with readable text, and changed at once with a new choice.
+- The owner tried the cards in daily use, and everything worked.
+- Not tried: a PC restart, a real Explorer restart, a changed resolution or scaling, signing out with unsaved text.
 
 ## Flagged concerns
 1. Win+D (R-4) hides ordinary windows, also when they belong to the desktop window. **Solved** in a test on 2026-12-23: Windows brings the window with the desktop icons to the front, and a card placed directly above it stays visible. That change of the front window is an event the program already receives (125 ms after the request in the test).
@@ -60,6 +62,7 @@ status: approved
 - When a game changes the resolution, cards move onto the screen but keep their saved place, and return to it afterwards.
 - A note whose line in the list is damaged comes back from its text file.
 - A save that fails is shown on the note itself and repeated every second, instead of a message box while typing.
+- Notes were yellow at first. After the trial the owner chose the color of the bar and dock instead.
 - Pictures are copied in small form, not linked, so a moved file doesn't leave an empty card.
 
 ## Open questions carried from intent.md

@@ -14,7 +14,7 @@ use crate::layout::Pill;
 use crate::look::{Look, Style};
 use crate::media::{Button, Playing, Song};
 use crate::music_card;
-use crate::note::{self, Edit, Note};
+use crate::note::{Edit, Note};
 use crate::picture;
 use crate::recovery;
 use crate::surface::Surface;
@@ -418,7 +418,7 @@ struct View {
 struct Drawn {
     dpi: i32,
     kind: Kind,
-    look: Option<Look>,
+    look: Look,
     is_save_failing: bool,
     music: Option<(Option<Song>, Option<u64>, Option<Button>)>,
 }
@@ -513,7 +513,10 @@ impl CardWindow {
 
     /// Redraws only when something visible changed.
     fn draw(&mut self, view: &View, store: &Store) -> Result<()> {
-        let look = view.look;
+        let look = match self.card.kind {
+            Kind::Note => solid(view.look),
+            _ => view.look,
+        };
         let playing = &view.playing;
         let is_save_failing = matches!(
             self.body,
@@ -525,7 +528,7 @@ impl CardWindow {
         let wanted = Drawn {
             dpi: self.dpi(),
             kind: self.card.kind,
-            look: (self.card.kind != Kind::Note).then_some(look),
+            look,
             is_save_failing,
             music: (self.card.kind == Kind::Music).then(|| {
                 let cover = playing.cover.as_ref().map(|c| c.id);
@@ -541,7 +544,7 @@ impl CardWindow {
                 let (song, cover) = (playing.song.as_ref(), playing.cover.as_deref());
                 music_card::draw(song, cover, view.hovered, look, wanted.dpi, radius)?
             }
-            Kind::Note => draw_note(wanted.dpi, is_save_failing)?,
+            Kind::Note => draw_note(look, wanted.dpi, is_save_failing)?,
             Kind::Picture(size) => draw_picture(self.card.id, size, look, wanted.dpi, store)?,
         };
         self.size = SIZE {
@@ -557,12 +560,15 @@ impl CardWindow {
             self.surface
                 .set_blur(look.is_blurred(), self.size, &area, radius)?;
         }
-        if let Body::Note { note, .. } = &mut self.body
-            && is_resized
-        {
-            let px = |v: i32| v * wanted.dpi / 96;
-            let height = self.size.cy - px(STRIP) - px(MARGIN);
-            note.resize(self.size.cx - 2 * px(MARGIN), height, wanted.dpi)?;
+        if let Body::Note { note, .. } = &mut self.body {
+            if is_resized {
+                let px = |v: i32| v * wanted.dpi / 96;
+                let height = self.size.cy - px(STRIP) - px(MARGIN);
+                note.resize(self.size.cx - 2 * px(MARGIN), height, wanted.dpi)?;
+            }
+            if is_new_look {
+                note.set_paper(look.color);
+            }
         }
         self.drawn = Some(wanted);
         Ok(())
@@ -612,15 +618,20 @@ fn whole(canvas: &Canvas) -> Pill {
     }
 }
 
-fn draw_note(dpi: i32, is_save_failing: bool) -> Result<Canvas> {
+/// The chosen color without its opacity: the text field of a note can't be see-through.
+fn solid(look: Look) -> Look {
+    Look {
+        style: Style::Opaque,
+        opacity: 100,
+        ..look
+    }
+}
+
+/// `look` is solid.
+fn draw_note(look: Look, dpi: i32, is_save_failing: bool) -> Result<Canvas> {
     let px = |v: i32| v * dpi / 96;
     let mut canvas = Canvas::new(px(NOTE.cx), px(NOTE.cy));
-    let paper = Look {
-        style: Style::Opaque,
-        color: note::PAPER,
-        opacity: 100,
-    };
-    canvas.fill(&[whole(&canvas)], px(RADIUS), paper);
+    canvas.fill(&[whole(&canvas)], px(RADIUS), look);
     let (text, font, faded) = if is_save_failing {
         ("Not saved, trying again...", Font::new(px(12), true), 0)
     } else {
@@ -635,7 +646,8 @@ fn draw_note(dpi: i32, is_save_failing: bool) -> Result<Canvas> {
         right: left + width,
         bottom: px(STRIP),
     };
-    canvas.text_in(text, &font, strip, note::INK.mix(note::PAPER, faded))?;
+    let shade = look.color.contrast().mix(look.color, faded);
+    canvas.text_in(text, &font, strip, shade)?;
     Ok(canvas)
 }
 
@@ -722,6 +734,7 @@ fn overlap(a: &RECT, b: &RECT) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look::Color;
 
     const AREA: RECT = RECT {
         left: 0,
@@ -729,6 +742,22 @@ mod tests {
         right: 2560,
         bottom: 1390,
     };
+
+    #[test]
+    fn a_note_has_the_chosen_color_and_ignores_the_opacity() {
+        for color in [Color::new(0x2D, 0x10, 0x60), Color::new(0xFF, 0xF0, 0xC0)] {
+            let look = |opacity: u8| Look {
+                style: Style::Blur,
+                color,
+                opacity,
+            };
+            assert!(solid(look(20)) == solid(look(90)));
+            let note = draw_note(solid(look(20)), 96, false).unwrap();
+            let center = note.pixels[(note.height / 2 * note.width + note.width / 2) as usize];
+            let [alpha, red, green, blue] = center.to_be_bytes();
+            assert_eq!((alpha, Color::new(red, green, blue)), (255, color));
+        }
+    }
 
     #[test]
     fn a_card_never_ends_up_outside_the_free_area() {

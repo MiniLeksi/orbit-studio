@@ -26,7 +26,7 @@ the dialog and the scaling, and that copy ends right afterwards.
 - [x] T-3: Sticky note and the "Widgets" menu (covers R-1, R-6, R-7, R-13, R-14; test: typed text in several scripts is there after a restart, a failed save keeps the text and reports it, removing asks only when there is text)
 - [x] T-4: Picture (covers R-1, R-10, R-11, R-12; test: every format, wide, tall and tiny pictures keep their proportions, a broken file adds no card, the original is unchanged, the card survives deleting the original)
 - [x] T-5: Music card (covers R-1, R-7, R-8, R-9; test: with and without cover, song changes, nothing playing, buttons that aren't allowed, a cover above the limit)
-- [ ] T-6: Measure, try out in the full program, write down what was found, `CHANGELOG.md` (covers R-15, R-16; test: memory and CPU with one card of each kind, idle and while music plays; no note text or file name in an error message). Measured and tested; open: the owner tries it.
+- [x] T-6: Measure, try out in the full program, write down what was found, `CHANGELOG.md` (covers R-15, R-16; test: memory and CPU with one card of each kind, idle and while music plays; no note text or file name in an error message). Measured, tested, and tried by the owner.
 
 ## Risks and rollback
 - Taking all cards away restores the program to how it is now: without cards no window, thread or file of this feature exists.

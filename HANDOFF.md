@@ -4,9 +4,9 @@
      The session-start hook prints the "Now" block. -->
 
 ## Now
-- **Active:** intents/I-003-desktop-widgets (approved, built)
-- **Stage:** T-1 to T-5 are done and tested; T-6 waits for the owner's trial. Committed, not on GitHub yet
-- **Next step:** the owner tries the installed version; then tick T-6, set I-003 to done and upload
+- **Active:** none
+- **Stage:** I-001, I-002 and I-003 are done, installed and on GitHub
+- **Next step:** the owner picks the next idea; ideas so far are under "Parked" in [intents/README.md](intents/README.md)
 
 ## Recently changed
 - [I-003 spec](intents/I-003-desktop-widgets/spec.md), [I-003 plan](intents/I-003-desktop-widgets/plan.md)
@@ -15,6 +15,7 @@
 ## Open
 - Icon effect: the owner tried a real screenshot tool and dragging a file, both normal. Not tried: a real Explorer restart.
 - Live test of the effect beside an installed copy: `cargo test --release real_dock -- --ignored --nocapture`, with someone moving the mouse.
+- Widgets: open is whether cards and text are back after a PC restart.
 - For tests the running Orbit Studio may be closed; start the installed copy again afterwards, from outside the Claude app. Give the test copy its own `LOCALAPPDATA`, so it never touches the owner's notes and settings.
 - The trial of I-001 passed: start after a PC restart, music player, windows staying clear of the top bar, opacity slider, custom color, fullscreen, an Explorer restart, and memory under 20 MB.
 - NiceTaskbar can be uninstalled now; the owner does that.
@@ -23,4 +24,4 @@
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.
 
 ## Stopped at
-2026-12-23: the desktop widgets are built and tested; the owner has not tried them yet.
+2026-12-23: the desktop widgets are finished; notes have the chosen color.

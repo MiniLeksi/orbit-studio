@@ -1,6 +1,6 @@
 # Orbit Studio
 
-Light Windows 10 top bar, floating dock and tray pill in one Rust program
+Light Windows 10 top bar, floating dock, tray pill and desktop widgets in one Rust program
 
 ## Getting started
 Exit NiceTaskbar first, then build with `cargo build --release` and install with

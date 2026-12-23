@@ -2,6 +2,8 @@
 //! keyboard language, the clipboard and undo. It can't be see-through, so it sits in a window of
 //! its own on top of the painted card.
 
+use std::cell::Cell;
+
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -15,8 +17,11 @@ use crate::card_window::{Event, keep_order, report};
 use crate::look::Color;
 use crate::surface::create_window;
 
-pub const PAPER: Color = Color::new(0xFF, 0xE0, 0x8A);
-pub const INK: Color = Color::new(0x3A, 0x2A, 0x05);
+thread_local! {
+    /// All notes have the same color, and their windows are asked for it while they paint.
+    static PAPER: Cell<Color> = const { Cell::new(Color::new(0, 0, 0)) };
+}
+
 const FONT_SIZE: i32 = 15;
 const SAVE_TIMER: usize = 1;
 const SAVE_AFTER_MS: u32 = 1000;
@@ -106,6 +111,12 @@ impl Note {
         }
     }
 
+    /// The text gets light or dark, whichever reads better on `paper`.
+    pub fn set_paper(&self, paper: Color) {
+        PAPER.set(paper);
+        unsafe { _ = InvalidateRect(Some(self.field), None, true) };
+    }
+
     pub fn start_typing(&self) {
         unsafe {
             _ = SetForegroundWindow(self.window);
@@ -171,9 +182,10 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             WM_TIMER => report(card_of(h), Event::Save, LPARAM(0)),
             WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
                 let dc = HDC(w.0 as *mut _);
-                SetTextColor(dc, COLORREF(INK.to_colorref()));
-                SetBkColor(dc, COLORREF(PAPER.to_colorref()));
-                SetDCBrushColor(dc, COLORREF(PAPER.to_colorref()));
+                let paper = PAPER.get();
+                SetTextColor(dc, COLORREF(paper.contrast().to_colorref()));
+                SetBkColor(dc, COLORREF(paper.to_colorref()));
+                SetDCBrushColor(dc, COLORREF(paper.to_colorref()));
                 return LRESULT(GetStockObject(DC_BRUSH).0 as isize);
             }
             WM_ERASEBKGND => return LRESULT(1),
