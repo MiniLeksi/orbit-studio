@@ -1,6 +1,8 @@
 //! Throwaway prototype, see README.md. Enlarges the dock icon under the mouse by drawing a copy
 //! above the taskbar. Clicks fall through to the real icon.
 
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -89,8 +91,10 @@ struct Dock {
 }
 
 /// One icon, relative to the bar's top-left corner. `button` is what the mouse has to touch.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 struct Item {
+    /// Stays the same when the icon moves.
+    id: u64,
     button: RECT,
     x: i32,
     y: i32,
@@ -119,7 +123,7 @@ impl Dock {
                 let mut previous = None;
                 while let Ok(h) = FindWindowExW(Some(self.bar), previous, class, PCWSTR::null()) {
                     if IsWindowVisible(h).as_bool() {
-                        rects.push(rect_of(h));
+                        rects.push((rects.len() as u64, rect_of(h)));
                     }
                     previous = Some(h);
                 }
@@ -127,18 +131,22 @@ impl Dock {
             let list = self.automation.ElementFromHandle(self.list)?;
             let all = list.FindAll(TreeScope_Children, &self.automation.CreateTrueCondition()?)?;
             for i in 0..all.Length()? {
-                rects.push(all.GetElement(i)?.CurrentBoundingRectangle()?);
+                let icon = all.GetElement(i)?;
+                let mut id = DefaultHasher::new();
+                icon.CurrentAutomationId()?.to_vec().hash(&mut id);
+                rects.push((id.finish(), icon.CurrentBoundingRectangle()?));
             }
         }
         Ok(rects
             .into_iter()
-            .filter(|r| r.right > r.left)
-            .map(|r| {
+            .filter(|(_, r)| r.right > r.left)
+            .map(|(id, r)| {
                 let button = RECT {
                     left: r.left - bar.left, top: r.top - bar.top,
                     right: r.right - bar.left, bottom: r.bottom - bar.top,
                 };
                 Item {
+                    id,
                     button,
                     x: (button.left + button.right - self.icon) / 2,
                     y: (button.top + button.bottom - self.icon) / 2,
@@ -286,40 +294,65 @@ fn draw_button(to: &mut Picture, g: &Growing, left: i32) {
     }
 }
 
-/// What the camera is asked: the icons whose surroundings are not covered by our own drawing.
+/// What the camera is asked: where the dock is, and which icons our own drawing covers.
 struct Ask {
     at: RECT,
-    free: Vec<Item>,
+    busy: Vec<u64>,
 }
 
 struct Answer {
+    items: Vec<Item>,
+    /// `None` when something moved or covered the dock meanwhile.
+    seen: Option<Seen>,
+}
+
+struct Seen {
     bar: Picture,
-    /// What lies behind each free icon, by its horizontal place.
-    behind: Vec<(i32, Picture)>,
+    /// What lies behind each icon that isn't busy.
+    behind: Vec<(u64, Picture)>,
+}
+
+/// Whether the taskbar is the frontmost window at every icon. Our own window doesn't count,
+/// because clicks fall through it.
+fn is_uncovered(bar: HWND, at: &RECT, items: &[Item]) -> bool {
+    items.iter().all(|i| unsafe {
+        let x = at.left + (i.button.left + i.button.right) / 2;
+        let y = at.top + (i.button.top + i.button.bottom) / 2;
+        GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) == bar
+    })
+}
+
+fn look(dock: &Dock, ask: &Ask) -> Result<Answer> {
+    let items = dock.items()?;
+    let before = is_uncovered(dock.bar, &ask.at, &items);
+    let bar = picture(dock.bar);
+    let left = items.iter().map(|i| i.button.left).min().unwrap_or(0);
+    let right = items.iter().map(|i| i.button.right).max().unwrap_or(1);
+    let screen = with_bitmap(right - left, bar.height, |dc| unsafe {
+        let screen = GetDC(None);
+        let (x, y) = (ask.at.left + left, ask.at.top);
+        _ = BitBlt(dc, 0, 0, right - left, bar.height, Some(screen), x, y, SRCCOPY);
+        ReleaseDC(None, screen);
+    });
+    let after = dock.items()?;
+    if !before || items != after || rect_of(dock.bar) != ask.at || !is_uncovered(dock.bar, &ask.at, &after) {
+        return Ok(Answer { items: after, seen: None });
+    }
+    let free = items.iter().filter(|i| !ask.busy.contains(&i.id));
+    let behind = free.map(|i| (i.id, behind(&screen, left, &bar, i))).collect();
+    Ok(Answer { items, seen: Some(Seen { bar, behind }) })
 }
 
 /// Reads Explorer and the screen without holding up the movement.
-fn start_camera(bar: HWND) -> (Sender<Ask>, Receiver<Answer>) {
+fn start_camera() -> (Sender<Ask>, Receiver<Answer>) {
     let (ask, asked) = channel::<Ask>();
     let (answer, answers) = channel();
-    let bar = bar.0 as isize;
     std::thread::spawn(move || {
+        unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let Ok(dock) = Dock::find() else { return };
         while let Ok(ask) = asked.recv() {
-            let first = picture(HWND(bar as *mut _));
-            let left = ask.free.iter().map(|i| i.button.left).min().unwrap_or(0);
-            let right = ask.free.iter().map(|i| i.button.right).max().unwrap_or(0);
-            let behind = if right > left {
-                let screen = with_bitmap(right - left, first.height, |dc| unsafe {
-                    let screen = GetDC(None);
-                    let (x, y) = (ask.at.left + left, ask.at.top);
-                    _ = BitBlt(dc, 0, 0, right - left, first.height, Some(screen), x, y, SRCCOPY);
-                    ReleaseDC(None, screen);
-                });
-                ask.free.iter().map(|i| (i.x, behind(&screen, left, &first, i))).collect()
-            } else {
-                vec![]
-            };
-            if answer.send(Answer { bar: first, behind }).is_err() {
+            let result = look(&dock, &ask).unwrap_or(Answer { items: vec![], seen: None });
+            if answer.send(result).is_err() {
                 break;
             }
         }
@@ -430,19 +463,20 @@ fn cpu_ms() -> f64 {
 
 fn follow(dock: &Dock, target: f32, seconds: f32, pretend: bool) -> Result<()> {
     let overlay = Overlay::create()?;
-    let (ask, answers) = start_camera(dock.bar);
+    let (ask, answers) = start_camera();
     let mut asked: Option<Instant> = None; // while an answer is outstanding
     let mut answered = Instant::now();
     let mut latest: Option<Picture> = None;
-    let mut backgrounds: Vec<(i32, Picture)> = vec![];
-    let mut released: Vec<(i32, Instant)> = vec![];
+    let mut backgrounds: HashMap<u64, Picture> = HashMap::new();
+    let mut shades: HashMap<u64, Px> = HashMap::new();
+    let mut released: Vec<(u64, Instant)> = vec![];
     let mut raised = 0;
-    let mut place = rect_of(dock.bar);
-    let mut moved_at = Instant::now();
+    let mut place = (rect_of(dock.bar), rect_of(dock.list));
+    let mut calm_from = Instant::now();
+    let mut hidden_by_change = 0;
     let mut hovered_at = (0, Instant::now());
     let (start, cpu) = (Instant::now(), cpu_ms());
     let mut items = dock.items()?;
-    let mut items_at = Instant::now();
     let mut growing: Vec<Growing> = vec![];
     let mut last = Instant::now();
     let (mut work, mut frames): (Vec<f32>, Vec<f32>) = (vec![], vec![]);
@@ -472,71 +506,99 @@ fn follow(dock: &Dock, target: f32, seconds: f32, pretend: bool) -> Result<()> {
         let inside = |i: &Item| x >= i.button.left && x < i.button.right && y >= 0 && y < bar.bottom - bar.top;
         let hovered = items.iter().find(|i| !is_out && is_dock && inside(i)).copied();
 
-        // Pictures taken while the dock slides don't fit it afterwards. The painted pill behind it
-        // arrives a moment later than the taskbar itself.
-        if place != bar {
-            (place, moved_at) = (bar, Instant::now());
-            (latest, backgrounds) = (None, vec![]);
+        // Pictures taken while the dock slides or its icons move don't fit it afterwards. The
+        // painted pill behind it arrives a moment later than the taskbar itself.
+        let now = Instant::now();
+        let mut change = None;
+        if place != (bar, rect_of(dock.list)) {
+            place = (bar, rect_of(dock.list));
+            change = Some(Duration::from_millis(60));
         }
-        let is_still = moved_at.elapsed() > Duration::from_millis(60);
-        if is_out || !is_still {
-            growing.clear();
+        // A screenshot tool or a fullscreen app came on top. Orbit Studio hides the pill for those
+        // and needs a moment to bring it back.
+        let drawn: Vec<Item> = growing.iter().map(|g| g.item).collect();
+        if !is_out && !is_uncovered(dock.bar, &bar, &drawn) {
+            change = Some(Duration::from_millis(300));
         }
         let answer = answers.try_iter().last();
         let is_new = answer.is_some();
         if let Some(answer) = answer {
-            let fits = asked.take().is_some_and(|at| at > moved_at + Duration::from_millis(60)) && is_still;
-            answered = Instant::now();
-            if !fits {
-                continue;
+            let is_current = asked.take().is_some_and(|at| at > calm_from);
+            answered = now;
+            if answer.items != items {
+                items = answer.items;
+                change = change.or(Some(Duration::from_millis(60)));
             }
-            for g in &mut growing {
-                // Badges and the line under open apps change.
-                (g.icon, g.rest) = cut_icon(&answer.bar, &g.item, dock.icon);
-                g.native = highlight(&answer.bar, &g.item);
-            }
-            for (x, picture) in answer.behind {
-                if !growing.iter().any(|g| g.item.x == x) {
-                    backgrounds.retain(|b| b.0 != x);
-                    backgrounds.push((x, picture));
+            match answer.seen {
+                _ if change.is_some() || !is_current => {}
+                None => change = Some(Duration::from_millis(100)),
+                Some(seen) => {
+                    for g in &mut growing {
+                        // Badges and the line under open apps change.
+                        (g.icon, g.rest) = cut_icon(&seen.bar, &g.item, dock.icon);
+                        g.native = highlight(&seen.bar, &g.item);
+                    }
+                    for (id, picture) in seen.behind {
+                        if !growing.iter().any(|g| g.item.id == id) {
+                            backgrounds.insert(id, picture);
+                        }
+                    }
+                    for i in &items {
+                        let is_busy = growing.iter().any(|g| g.item.id == i.id) || released.iter().any(|r| r.0 == i.id);
+                        if !is_busy && hovered.is_none_or(|h| h.id != i.id) {
+                            shades.insert(i.id, highlight(&seen.bar, i));
+                        }
+                    }
+                    latest = Some(seen.bar);
                 }
             }
-            latest = Some(answer.bar);
+        }
+        if let Some(wait) = change {
+            calm_from = calm_from.max(now + wait);
+            hidden_by_change += u32::from(!growing.is_empty());
+            growing.clear();
+            latest = None;
+            backgrounds.clear();
+        }
+        let is_still = now >= calm_from;
+        if is_out {
+            growing.clear();
         }
         // Also a little above the dock, so everything is ready when the mouse arrives.
         let in_dock = !is_out && items.iter().any(|i| x >= i.button.left - 40 && x < i.button.right + 40) && y >= -80;
         if !in_dock && growing.is_empty() {
             // Old pictures are no use at the next visit.
-            (latest, backgrounds) = (None, vec![]);
+            latest = None;
+            backgrounds.clear();
         }
-        if let Some(h) = hovered && hovered_at.0 != h.x {
-            hovered_at = (h.x, Instant::now());
+        if let Some(h) = hovered && hovered_at.0 != h.id {
+            hovered_at = (h.id, now);
         }
         let is_calm = hovered_at.1.elapsed() > Duration::from_millis(500);
         let pause = if is_calm { 150 } else { 20 };
         released.retain(|r| r.1.elapsed() < Duration::from_millis(60));
         if is_still && (in_dock || !growing.is_empty()) && asked.is_none() && (latest.is_none() || answered.elapsed() > Duration::from_millis(pause)) {
             // An icon that shrank just now may still be on the screen for a moment.
-            let is_free = |i: &&Item| !growing.iter().any(|g| g.item.x == i.x) && !released.iter().any(|r| r.0 == i.x);
-            let free = items.iter().filter(is_free).copied().collect();
-            _ = ask.send(Ask { at: bar, free });
+            let busy = growing.iter().map(|g| g.item.id).chain(released.iter().map(|r| r.0)).collect();
+            _ = ask.send(Ask { at: bar, busy });
             asked = Some(Instant::now());
         }
+        // From the current list: the icons may have moved just now.
+        let hovered = hovered.filter(|h| is_still && items.contains(h));
         if let Some(item) = hovered
-            && !growing.iter().any(|g| g.item.x == item.x)
+            && !growing.iter().any(|g| g.item.id == item.id)
             && let Some(bar) = &latest
-            && let Some(found) = backgrounds.iter().position(|b| b.0 == item.x)
+            && let Some(behind) = backgrounds.remove(&item.id)
         {
             let (icon, rest) = cut_icon(bar, &item, dock.icon);
-            let shade = highlight(bar, &item);
             growing.push(Growing {
                 item,
                 icon,
                 rest,
-                shade,
-                native: shade,
+                behind,
+                shade: shades.get(&item.id).copied().unwrap_or_default(),
+                native: highlight(bar, &item),
                 left_at: None,
-                behind: backgrounds.swap_remove(found).1,
                 scale: 1.0,
             });
         }
@@ -544,7 +606,7 @@ fn follow(dock: &Dock, target: f32, seconds: f32, pretend: bool) -> Result<()> {
         last = Instant::now();
         let mut is_moving = false;
         growing.retain_mut(|g| {
-            let is_hovered = hovered.is_some_and(|h| h.x == g.item.x);
+            let is_hovered = hovered.is_some_and(|h| h.id == g.item.id);
             let goal = if is_hovered { target } else { 1.0 };
             is_moving |= (g.scale - goal).abs() > 0.002;
             g.scale = if (g.scale - goal).abs() > 0.002 { g.scale + (goal - g.scale) * step } else { goal };
@@ -559,16 +621,12 @@ fn follow(dock: &Dock, target: f32, seconds: f32, pretend: bool) -> Result<()> {
             let stays = is_hovered || g.scale > 1.0 || (!waited && (far || !settled));
             is_moving |= !is_hovered;
             if !stays {
-                released.push((g.item.x, Instant::now()));
+                released.push((g.item.id, Instant::now()));
             }
             stays
         });
         if growing.is_empty() {
             overlay.hide();
-            if items_at.elapsed() > Duration::from_secs(1) {
-                items = dock.items()?;
-                items_at = Instant::now();
-            }
             let c = cpu_ms();
             std::thread::sleep(Duration::from_millis(if in_dock { 4 } else { 30 }));
             if !in_dock {
@@ -609,7 +667,7 @@ fn follow(dock: &Dock, target: f32, seconds: f32, pretend: bool) -> Result<()> {
     };
     report("work per picture", &mut work);
     report("time between pictures while moving", &mut frames);
-    println!("brought back to the front: {raised} times");
+    println!("brought back to the front: {raised} times; hidden because the dock changed: {hidden_by_change} times");
     let wall = start.elapsed().as_secs_f64() * 1000.0;
     println!("processor: {:.2}% of one core over {:.0} s", (cpu_ms() - cpu) / wall * 100.0, wall / 1000.0);
     Ok(())

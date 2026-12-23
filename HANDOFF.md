@@ -19,4 +19,4 @@
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.
 
 ## Stopped at
-2026-12-23: ghosts, squares and flicker of the dock effect are fixed in the prototype.
+2026-12-23: the dock effect prototype also copes with screenshot tools and moving icons.
