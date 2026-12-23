@@ -24,7 +24,7 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 1. Blur and smooth corners may conflict: Windows 10 blurs a whole rectangle, and cutting it to a pill can bring jagged edges back. Fallback: blur inside, with a smooth painted edge on top; otherwise a more solid color.
 2. Flicker: none visible in the prototype. Check again in the real app.
 3. Explorer may undo centering and color when apps open or Explorer restarts; both must be reapplied without flicker.
-4. Hiding the Windows clock may leave a gap in the tray pill. Fallback: turn it off through the Windows setting.
+4. Hiding the Windows clock: solved. The tray parts left of it are shifted to close the gap.
 
 ## Prototype findings (2026-12-23)
 - The dock and tray pill both appear as separate rounded shapes on the real taskbar.

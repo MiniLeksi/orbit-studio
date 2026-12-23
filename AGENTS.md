@@ -13,7 +13,7 @@ Light Windows 10 top bar, floating dock and tray pill in one Rust program
 - `docs/adr/` (if present): before changing anything an ADR covers.
 
 ## Commands
-<!-- Filled in at setup. Only commands whose use isn't obvious from the manifests. -->
+- `powershell -ExecutionPolicy Bypass -File scripts/check.ps1`: format, lint, test and build. Exit Orbit Studio first, or the build cannot replace the program file.
 
 ## Workflow: intent → spec → plan → code
 - New work starts as `intents/I-NNN-<kebab>/intent.md`. The owner accepts it before any spec is written.

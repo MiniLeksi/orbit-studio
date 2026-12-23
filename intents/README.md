@@ -8,7 +8,7 @@ across intents, one branch or worktree each, never across layers of the same int
 
 | ID | Title | Domains | Stage | Status |
 |---|---|---|---|---|
-| [I-001](I-001-bar-dock-tray/intent.md) | Top bar, floating dock and tray pill | bar, dock, tray, settings | plan | in-progress |
+| [I-001](I-001-bar-dock-tray/intent.md) | Top bar, floating dock and tray pill | bar, dock, tray, settings | build | in-progress |
 
 <!-- Stage: intent | spec | plan | build | done. Status: draft | accepted | approved | in-progress | done | rejected -->
 

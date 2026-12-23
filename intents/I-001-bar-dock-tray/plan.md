@@ -15,8 +15,8 @@ unit tests; code that talks to Windows stays in thin modules. The prototype is a
 
 ## Tasks
 ### Stage 1: replaces NiceTaskbar
-- [ ] T-1: App skeleton: single instance, tray icon with Exit, restore on exit and on start after a crash, `scripts/check.ps1` running format, lint, test and build (covers R-11 partly, R-12; test: restore state survives a killed process)
-- [ ] T-2: Dock and tray pill with smooth corners, event-driven, surviving an Explorer restart, Windows clock hidden (covers R-4, R-5; test: layout for 0, 1 and many icons and at 100-150% scaling)
+- [x] T-1: App skeleton: single instance, tray icon with Exit, restore on exit and on start after a crash, `scripts/check.ps1` running format, lint, test and build (covers R-11 partly, R-12; test: restore state survives a killed process)
+- [x] T-2: Dock and tray pill with smooth corners, event-driven, surviving an Explorer restart, Windows clock hidden (covers R-4, R-5; test: layout for 0, 1 and many icons and at 100-150% scaling)
 - [ ] T-3: "Hide the dock" / "Keep the dock visible", hidden in true fullscreen, settings saved (covers R-3 partly, R-6, R-7, R-8; test: window state to dock state table, settings round trip and damaged file)
 - [ ] T-4: Styles, palette, custom and recent colors, opacity; blur with smooth corners is tried first (covers R-9; test: color conversion and recent-color order)
 - [ ] T-5: "Start with Windows" (covers R-11 partly; test: startup entry is added and removed)

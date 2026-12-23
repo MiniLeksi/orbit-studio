@@ -7,6 +7,8 @@ last three move to `docs/changelog/vX.Y.md`.
 
 ## [Unreleased]
 ### Added
+- **settings:** base app with tray icon, Exit, and taskbar restore after a crash ([I-001](intents/I-001-bar-dock-tray/plan.md))
+- **dock, tray:** centered pill-shaped dock and tray pill without the Windows clock ([I-001](intents/I-001-bar-dock-tray/plan.md))
 ### Changed
 ### Fixed
 ### Removed
