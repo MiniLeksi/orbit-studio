@@ -2,7 +2,7 @@
 id: I-002
 stage: intent
 domains: [dock, settings]
-status: draft
+status: accepted
 author: owner
 date: 2026-12-23
 ---
