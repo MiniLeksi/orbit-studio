@@ -8,16 +8,17 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Shell::ABN_POSCHANGED;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{Result, w};
+use windows::core::{PCWSTR, Result, w};
 
 use crate::backdrop::Backdrop;
+use crate::card_window::{self, Event};
 use crate::clock;
 use crate::dock_hover::DockHover;
 use crate::icon_meter::IconMeter;
 use crate::layout::{self, Layout};
 use crate::make_room::MakeRoom;
 use crate::media;
-use crate::menu::{self, Command};
+use crate::menu::{self, CardCommand, Command};
 use crate::opacity_slider;
 use crate::parts::Part;
 use crate::recovery;
@@ -28,6 +29,8 @@ use crate::surface;
 use crate::taskbar::{Taskbar, replaces_clock, set_auto_hide, window_rect};
 use crate::top_bar::{self, TopBar};
 use crate::tray_icon::{self, TrayIcon};
+use crate::widget_store::Kind;
+use crate::widgets::Widgets;
 
 const SYNC: u32 = WM_APP + 2;
 /// Another window was opened, closed, maximized or brought to the front.
@@ -75,6 +78,7 @@ struct App {
     dock_hover: Option<DockHover>,
     top_bar: TopBar,
     make_room: MakeRoom,
+    widgets: Widgets,
     tray_icon: TrayIcon,
     state_file: PathBuf,
     settings_file: PathBuf,
@@ -116,6 +120,7 @@ impl App {
             dock_hover: None,
             top_bar: TopBar::create(window)?,
             make_room: MakeRoom::default(),
+            widgets: Widgets::new(window),
             settings,
             settings_file,
             dock: DockState::Shown,
@@ -211,6 +216,7 @@ impl App {
         self.follow_mouse();
         self.show_top_bar();
         self.make_room();
+        self.show_widgets();
     }
 
     /// Starts or stops the icon effect, whichever fits the moment.
@@ -238,6 +244,26 @@ impl App {
         let bar = self.taskbar.as_ref().map(|t| window_rect(t.window));
         let height = bar.map_or(0, |bar| bar.bottom - bar.top);
         unsafe { GetSystemMetrics(SM_CYSCREEN) - height }
+    }
+
+    /// The part of the screen that neither the top bar nor the dock covers.
+    fn free_area(&self) -> RECT {
+        let mut area = RECT::default();
+        let into = Some((&raw mut area).cast());
+        let flags = SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0);
+        if unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, into, flags) }.is_err() {
+            area.right = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+            area.bottom = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+        }
+        let bar = self.top_bar.reserved_area().map_or(0, |bar| bar.bottom);
+        area.top = area.top.max(bar);
+        area.bottom = area.bottom.min(self.floor());
+        area
+    }
+
+    fn show_widgets(&mut self) {
+        let area = self.free_area();
+        self.widgets.show(area);
     }
 
     fn show_top_bar(&mut self) {
@@ -437,6 +463,39 @@ unsafe extern "system" fn on_window_event(
     }
 }
 
+fn warn(window: HWND, text: PCWSTR) {
+    unsafe { MessageBoxW(Some(window), text, w!("Orbit Studio"), MB_ICONWARNING) };
+}
+
+/// Like `open_menu`: nothing may stay borrowed while a menu or a question is open.
+fn open_card_menu(window: HWND, card: HWND) {
+    let mut kind = None;
+    with_app(|app| kind = app.widgets.kind(card));
+    let command = match kind {
+        Some(Kind::Note) => menu::show_note(window),
+        None => return,
+    };
+    match command {
+        Ok(Some(CardCommand::Edit(action))) => {
+            with_app(|app| app.widgets.edit(card, action));
+        }
+        Ok(Some(CardCommand::Remove)) => {
+            let mut has_text = false;
+            with_app(|app| has_text = app.widgets.has_text(card));
+            if !has_text || confirm_removal(window) {
+                with_app(|app| app.widgets.remove(card));
+            }
+        }
+        Ok(None) | Err(_) => {}
+    }
+}
+
+fn confirm_removal(window: HWND) -> bool {
+    let text = w!("Remove this note? Its text will be deleted.");
+    let style = MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2;
+    unsafe { MessageBoxW(Some(window), text, w!("Orbit Studio"), style) == IDYES }
+}
+
 fn schedule_clock(window: HWND) {
     unsafe {
         SetTimer(
@@ -475,8 +534,24 @@ fn open_menu(window: HWND) {
         Command::SetStartWithWindows(on) => {
             let changed = startup.map(|s| s.set(on));
             if !matches!(changed, Some(Ok(()))) {
-                let text = w!("Windows didn't accept the startup setting. Try again.");
-                unsafe { MessageBoxW(Some(window), text, w!("Orbit Studio"), MB_ICONWARNING) };
+                warn(
+                    window,
+                    w!("Windows didn't accept the startup setting. Try again."),
+                );
+            }
+            return;
+        }
+        Command::AddNote => {
+            let mut added = Ok(());
+            with_app(|app| {
+                let area = app.free_area();
+                added = app.widgets.add_note(area);
+            });
+            if added.is_err() {
+                warn(
+                    window,
+                    w!("The note couldn't be created, because its file can't be saved."),
+                );
             }
             return;
         }
@@ -541,6 +616,16 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
                 app.show_top_bar();
             });
         }
+        card_window::MESSAGE => match card_window::Message::unpack(w, l) {
+            Some(message) if message.event == Event::Menu => open_card_menu(h, message.card),
+            Some(message) => {
+                with_app(|app| {
+                    let area = app.free_area();
+                    app.widgets.handle(message, area);
+                });
+            }
+            None => {}
+        },
         tray_icon::MESSAGE if matches!(l.0 as u32, WM_RBUTTONUP | WM_LBUTTONUP) => {
             open_menu(h);
         }

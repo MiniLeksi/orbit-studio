@@ -49,12 +49,24 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
     }
 }
 
-pub fn create_window(class: PCWSTR, title: PCWSTR, style: WINDOW_EX_STYLE) -> Result<HWND> {
-    let style = style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+/// Always in front of ordinary windows, and never the window the user types in.
+const FLOATING: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_NOACTIVATE.0 | WS_EX_TOPMOST.0);
+
+pub fn create_floating(class: PCWSTR, title: PCWSTR, style: WINDOW_EX_STYLE) -> Result<HWND> {
+    create_window(class, title, style | FLOATING, Some(procedure))
+}
+
+/// A hidden window without a frame that shows up neither in the taskbar nor in Alt+Tab.
+pub fn create_window(
+    class: PCWSTR,
+    title: PCWSTR,
+    style: WINDOW_EX_STYLE,
+    procedure: WNDPROC,
+) -> Result<HWND> {
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         RegisterClassW(&WNDCLASSW {
-            lpfnWndProc: Some(procedure),
+            lpfnWndProc: procedure,
             hInstance: instance,
             // Black counts as see-through where Windows draws an effect.
             hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0),
@@ -63,7 +75,7 @@ pub fn create_window(class: PCWSTR, title: PCWSTR, style: WINDOW_EX_STYLE) -> Re
             ..Default::default()
         });
         CreateWindowExW(
-            style,
+            style | WS_EX_TOOLWINDOW,
             class,
             title,
             WS_POPUP,
@@ -87,13 +99,20 @@ impl Surface {
         } else {
             WS_EX_TRANSPARENT
         };
-        let paint = create_window(w!("OrbitStudioSurface"), title, WS_EX_LAYERED | clicks)?;
+        let paint = create_floating(w!("OrbitStudioSurface"), title, WS_EX_LAYERED | clicks)?;
         if let Some(owner) = mouse_owner {
             unsafe { SetWindowLongPtrW(paint, GWLP_USERDATA, owner.0 as isize) };
         }
+        Self::around(paint, title, FLOATING)
+    }
+
+    /// Takes over `paint`, a hidden layered window. `style` is for the blur behind it.
+    pub fn around(paint: HWND, title: PCWSTR, style: WINDOW_EX_STYLE) -> Result<Self> {
+        let style = style | WS_EX_NOACTIVATE;
+        let blur = create_window(w!("OrbitStudioBlur"), title, style, Some(procedure))?;
         Ok(Self {
             paint,
-            blur: create_window(w!("OrbitStudioBlur"), title, WINDOW_EX_STYLE(0))?,
+            blur,
             is_blurred: false,
             is_shown: false,
         })
@@ -134,6 +153,15 @@ impl Surface {
             SetWindowPos(self.blur, Some(self.paint), x, y, 0, 0, blur_flags)?;
         }
         self.is_shown = true;
+        Ok(())
+    }
+
+    /// Leaves the order of the windows as it is.
+    pub fn move_to(&self, position: POINT) -> Result<()> {
+        let flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER;
+        for window in [self.paint, self.blur] {
+            unsafe { SetWindowPos(window, None, position.x, position.y, 0, 0, flags)? };
+        }
         Ok(())
     }
 

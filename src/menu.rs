@@ -8,6 +8,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, Result};
 
 use crate::look::{Color, Style, palette};
+use crate::note::Edit;
 use crate::parts::Part;
 use crate::settings::{Settings, WhenMaximized};
 
@@ -20,28 +21,43 @@ pub enum Command {
     TogglePart(Part),
     SetWhenMaximized(WhenMaximized),
     SetStartWithWindows(bool),
+    AddNote,
     Exit,
 }
 
-/// Builds the menu. Windows identifies an item by a number: its place in `commands`, plus one.
-struct Builder {
-    commands: Vec<Command>,
+/// What the menu of a desktop card offers.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CardCommand {
+    Edit(Edit),
+    Remove,
+}
+
+/// Builds a menu. Windows identifies an item by a number: its place in `commands`, plus one.
+struct Builder<C> {
+    commands: Vec<C>,
     swatches: Vec<HBITMAP>,
 }
 
-impl Builder {
-    fn id(&mut self, command: Command) -> usize {
+impl<C: Copy> Builder<C> {
+    fn new() -> Self {
+        Self {
+            commands: vec![],
+            swatches: vec![],
+        }
+    }
+
+    fn id(&mut self, command: C) -> usize {
         self.commands.push(command);
         self.commands.len()
     }
 
-    fn item(&mut self, menu: HMENU, text: &str, command: Command) -> Result<()> {
+    fn item(&mut self, menu: HMENU, text: &str, command: C) -> Result<()> {
         let id = self.id(command);
         unsafe { AppendMenuW(menu, MF_STRING, id, &HSTRING::from(text)) }
     }
 
     /// One of several choices, marked with a dot when it is the current one.
-    fn choice(&mut self, menu: HMENU, text: &str, command: Command, current: bool) -> Result<()> {
+    fn choice(&mut self, menu: HMENU, text: &str, command: C, current: bool) -> Result<()> {
         self.item(menu, text, command)?;
         if current {
             let id = self.commands.len() as u32;
@@ -51,7 +67,7 @@ impl Builder {
     }
 
     /// Something that is on or off, marked with a check when it is on.
-    fn switch(&mut self, menu: HMENU, text: &str, command: Command, on: bool) -> Result<()> {
+    fn switch(&mut self, menu: HMENU, text: &str, command: C, on: bool) -> Result<()> {
         self.item(menu, text, command)?;
         if on {
             let id = self.commands.len() as u32;
@@ -66,6 +82,23 @@ impl Builder {
         unsafe { _ = EnableMenuItem(menu, id, MF_BYCOMMAND | MF_GRAYED) };
     }
 
+    /// Shows `menu` at the mouse and waits for a choice. Messages keep flowing meanwhile.
+    fn ask(&self, menu: HMENU, owner: HWND) -> Result<Option<C>> {
+        unsafe {
+            let mut at = POINT::default();
+            GetCursorPos(&mut at)?;
+            // Without this the menu stays open when the user clicks elsewhere.
+            _ = SetForegroundWindow(owner);
+            let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN;
+            let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, owner, None);
+            DestroyMenu(menu)?;
+            let index = (chosen.0 as usize).checked_sub(1);
+            Ok(index.and_then(|i| self.commands.get(i).copied()))
+        }
+    }
+}
+
+impl Builder<Command> {
     fn parts(&mut self, menu: HMENU, settings: &Settings) -> Result<()> {
         for part in Part::ALL {
             if part == Part::Dock {
@@ -125,6 +158,8 @@ impl Builder {
 
         let parts = submenu(menu, "Show", true)?;
         self.parts(parts, settings)?;
+        let widgets = submenu(menu, "Widgets", true)?;
+        self.item(widgets, "Add note", Command::AddNote)?;
         let has_dock = settings.parts.shows(Part::Dock);
         let maximized = submenu(menu, "When a window is maximized", has_dock)?;
         for (text, choice) in [
@@ -142,7 +177,7 @@ impl Builder {
     }
 }
 
-impl Drop for Builder {
+impl<C> Drop for Builder<C> {
     fn drop(&mut self) {
         for bitmap in &self.swatches {
             unsafe { _ = DeleteObject((*bitmap).into()) };
@@ -213,28 +248,33 @@ fn swatch_bitmap(color: Color, current: bool) -> Result<HBITMAP> {
     }
 }
 
-/// Shows the menu at the mouse and waits for a choice. Messages keep flowing meanwhile.
+/// The menu of the tray icon.
 pub fn show(
     owner: HWND,
     settings: &Settings,
     starts_with_windows: bool,
 ) -> Result<Option<Command>> {
-    let mut builder = Builder {
-        commands: vec![],
-        swatches: vec![],
-    };
+    let mut builder = Builder::new();
     let menu = builder.build(settings, starts_with_windows)?;
-    unsafe {
-        let mut at = POINT::default();
-        GetCursorPos(&mut at)?;
-        // Without this the menu stays open when the user clicks elsewhere.
-        _ = SetForegroundWindow(owner);
-        let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN;
-        let chosen = TrackPopupMenu(menu, flags, at.x, at.y, None, owner, None);
-        DestroyMenu(menu)?;
-        let index = (chosen.0 as usize).checked_sub(1);
-        Ok(index.and_then(|i| builder.commands.get(i).copied()))
+    builder.ask(menu, owner)
+}
+
+/// The menu of a note.
+pub fn show_note(owner: HWND) -> Result<Option<CardCommand>> {
+    let mut builder = Builder::new();
+    let menu = unsafe { CreatePopupMenu()? };
+    for (text, action) in [
+        ("Undo", Edit::Undo),
+        ("Cut", Edit::Cut),
+        ("Copy", Edit::Copy),
+        ("Paste", Edit::Paste),
+        ("Select all", Edit::SelectAll),
+    ] {
+        builder.item(menu, text, CardCommand::Edit(action))?;
     }
+    separator(menu)?;
+    builder.item(menu, "Remove note", CardCommand::Remove)?;
+    builder.ask(menu, owner)
 }
 
 /// Windows' own color dialog; `None` when cancelled.

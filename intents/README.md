@@ -10,7 +10,7 @@ across intents, one branch or worktree each, never across layers of the same int
 |---|---|---|---|---|
 | [I-001](I-001-bar-dock-tray/intent.md) | Top bar, floating dock and tray pill | bar, dock, tray, settings | done | done |
 | [I-002](I-002-dock-hover/intent.md) | Dock icons grow under the mouse | dock, settings | done | done |
-| [I-003](I-003-desktop-widgets/intent.md) | Desktop widgets: music, picture, sticky note | widgets, settings | plan | draft |
+| [I-003](I-003-desktop-widgets/intent.md) | Desktop widgets: music, picture, sticky note | widgets, settings | build | in-progress |
 
 <!-- Stage: intent | spec | plan | build | done. Status: draft | accepted | approved | in-progress | done | rejected -->
 

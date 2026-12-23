@@ -69,10 +69,11 @@ impl Canvas {
         }
     }
 
-    /// Blends `color` over the pixels, as strongly as `mask` says (0 to 255 per pixel).
-    fn blend(&mut self, mask: &[u8], x: i32, width: i32, color: Color) {
+    /// Blends `color` over the pixels from (`x`, `y`) on, as strongly as `mask` says (0 to 255
+    /// per pixel).
+    fn blend(&mut self, mask: &[u8], (x, y): (i32, i32), width: i32, color: Color) {
         for (i, strength) in mask.iter().enumerate().filter(|(_, s)| **s > 0) {
-            let (column, row) = (x + i as i32 % width, i as i32 / width);
+            let (column, row) = (x + i as i32 % width, y + i as i32 / width);
             if !(0..self.width).contains(&column) || !(0..self.height).contains(&row) {
                 continue;
             }
@@ -100,7 +101,7 @@ impl Canvas {
                 mask[(y * self.width + x) as usize] = (inside * f32::from(percent) * 2.55) as u8;
             }
         }
-        self.blend(&mask, 0, self.width, color);
+        self.blend(&mask, (0, 0), self.width, color);
     }
 
     /// Draws one line of text, centered from top to bottom and shortened with "..." if it is
@@ -113,11 +114,23 @@ impl Canvas {
         width: i32,
         color: Color,
     ) -> Result<()> {
-        if width <= 0 || text.is_empty() {
+        let line = Pill {
+            left: x,
+            top: 0,
+            right: x + width,
+            bottom: self.height,
+        };
+        self.text_in(text, font, line, color)
+    }
+
+    /// Like `text`, but in any part of the canvas.
+    pub fn text_in(&mut self, text: &str, font: &Font, area: Pill, color: Color) -> Result<()> {
+        let (width, height) = (area.right - area.left, area.bottom - area.top);
+        if width <= 0 || height <= 0 || text.is_empty() {
             return Ok(());
         }
-        let mask = font.mask(text, width, self.height)?;
-        self.blend(&mask, x, width, color);
+        let mask = font.mask(text, width, height)?;
+        self.blend(&mask, (area.left, area.top), width, color);
         Ok(())
     }
 }

@@ -6,7 +6,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{Result, w};
 
 use crate::canvas::{Canvas, Paper};
-use crate::surface::create_window;
+use crate::surface::create_floating;
 
 /// Belongs to the thread that created it.
 pub struct Overlay {
@@ -20,7 +20,7 @@ impl Overlay {
         let style = WS_EX_LAYERED | WS_EX_TRANSPARENT;
         let title = w!("Orbit Studio icon effect");
         Ok(Self {
-            window: create_window(w!("OrbitStudioOverlay"), title, style)?,
+            window: create_floating(w!("OrbitStudioOverlay"), title, style)?,
             paper: None,
             is_shown: false,
         })
