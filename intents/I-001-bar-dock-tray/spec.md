@@ -50,3 +50,4 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - The top bar reserves its space as a Windows "app bar", 28 pixels high at 100% scaling, and shares the dock's style, color and opacity.
 - After a crash the reserved strip at the top stays empty until the program starts again.
 - Date words follow the display language of Windows; the time follows the user's regional format.
+- CPU and memory update every 2 seconds. CPU is the busy share of all cores together.

@@ -7,6 +7,7 @@ use windows::core::{Result, w};
 use crate::layout::{Pill, coverage};
 use crate::look::{Color, Look, Style};
 
+#[derive(Clone)]
 pub struct Canvas {
     pub width: i32,
     pub height: i32,

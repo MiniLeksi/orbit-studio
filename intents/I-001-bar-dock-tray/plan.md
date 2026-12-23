@@ -23,7 +23,7 @@ unit tests; code that talks to Windows stays in thin modules. The prototype is a
 
 ### Stage 2: top bar
 - [x] T-6: Top bar with app name, date and clock; reserves its space, hides in fullscreen (covers R-1 partly, R-2, R-3; test: bar layout and clock text)
-- [ ] T-7: CPU and memory (covers R-1 partly; test: usage calculation from two samples)
+- [x] T-7: CPU and memory (covers R-1 partly; test: usage calculation from two samples)
 - [ ] T-8: Music with previous, play/pause and next (covers R-1 partly, R-10; test: shown and hidden states)
 - [ ] T-9: On/off switch for each part, then a one-hour measurement run (covers R-11; test: every switch combination gives a valid layout)
 

@@ -13,6 +13,7 @@ use crate::clock::Clock;
 use crate::layout::Pill;
 use crate::look::{Color, Look};
 use crate::surface::Surface;
+use crate::system_load::{Load, LoadMeter};
 
 /// Explorer tells the owner window about changes to the reserved space with this message.
 pub const MESSAGE: u32 = WM_APP + 6;
@@ -22,7 +23,15 @@ const FONT_SIZE: i32 = 12;
 #[derive(Clone, PartialEq, Debug)]
 struct Content {
     app: String,
+    /// `None` until the first measurement.
+    load: Option<Load>,
     clock: String,
+    ground: Ground,
+}
+
+/// What the painted background depends on. It rarely changes, unlike the text.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Ground {
     look: Look,
     area: RECT,
     dpi: i32,
@@ -33,8 +42,11 @@ pub struct TopBar {
     surface: Surface,
     active_app: ActiveApp,
     clock: Clock,
+    load_meter: LoadMeter,
+    load: Option<Load>,
     is_reserved: bool,
     area: RECT,
+    background: Option<(Ground, Canvas)>,
     drawn: Option<Content>,
 }
 
@@ -45,8 +57,11 @@ impl TopBar {
             surface: Surface::create(w!("Orbit Studio top bar"), false)?,
             active_app: ActiveApp::default(),
             clock: Clock::new(),
+            load_meter: LoadMeter::new(),
+            load: None,
             is_reserved: false,
             area: RECT::default(),
+            background: None,
             drawn: None,
         })
     }
@@ -108,14 +123,22 @@ impl TopBar {
         self.surface.hide();
     }
 
+    /// Needs a steady rhythm: over a very short time the processor looks either idle or full.
+    pub fn measure_load(&mut self) {
+        self.load = self.load_meter.measure().or(self.load);
+    }
+
     /// Redraws only when something visible changed.
     pub fn show(&mut self, look: Look) -> Result<()> {
         let content = Content {
             app: self.active_app.name().to_owned(),
+            load: self.load,
             clock: self.clock.text(),
-            look,
-            area: self.area,
-            dpi: self.dpi(),
+            ground: Ground {
+                look,
+                area: self.area,
+                dpi: self.dpi(),
+            },
         };
         let is_new = self.drawn.as_ref() != Some(&content);
         if is_new {
@@ -133,7 +156,50 @@ impl TopBar {
     }
 
     fn draw(&mut self, content: &Content) -> Result<()> {
-        let area = content.area;
+        let Ground { look, area, dpi } = content.ground;
+        let mut canvas = self.background(content.ground)?;
+
+        let font_size = FONT_SIZE * dpi / 96;
+        let (bold, normal) = (Font::new(font_size, true), Font::new(font_size, false));
+        let (cpu, memory) = content.load.map_or_else(Default::default, |load| {
+            (
+                format!("CPU {}%", load.cpu),
+                format!("Memory {}%", load.memory),
+            )
+        });
+        let widths = Widths {
+            bar: canvas.width,
+            app: bold.width(&content.app),
+            // Room for the widest number, so nothing moves when the numbers change.
+            cpu: normal.width("CPU 100%"),
+            memory: normal.width("Memory 100%"),
+            clock: normal.width(&content.clock),
+        };
+        let slots = arrange(widths, dpi);
+        let color = text_color(look.color);
+        for (text, font, slot) in [
+            (&content.app, &bold, slots.app),
+            (&cpu, &normal, slots.cpu),
+            (&memory, &normal, slots.memory),
+            (&content.clock, &normal, slots.clock),
+        ] {
+            canvas.text(text, font, slot.x, slot.width, color)?;
+        }
+        let position = POINT {
+            x: area.left,
+            y: area.top,
+        };
+        self.surface.draw(position, &canvas)
+    }
+
+    /// An empty bar to write on, painted anew only when its look or size changed.
+    fn background(&mut self, ground: Ground) -> Result<Canvas> {
+        if let Some((painted, canvas)) = &self.background
+            && *painted == ground
+        {
+            return Ok(canvas.clone());
+        }
+        let area = ground.area;
         let size = SIZE {
             cx: area.right - area.left,
             cy: area.bottom - area.top,
@@ -145,33 +211,11 @@ impl TopBar {
             bottom: size.cy,
         }];
         let mut canvas = Canvas::new(size.cx, size.cy);
-        canvas.fill(&whole, 0, content.look);
-
-        let font_size = FONT_SIZE * content.dpi / 96;
-        let (bold, normal) = (Font::new(font_size, true), Font::new(font_size, false));
-        let widths = Widths {
-            bar: size.cx,
-            app: bold.width(&content.app),
-            clock: normal.width(&content.clock),
-        };
-        let slots = arrange(widths, content.dpi);
-        let color = text_color(content.look.color);
-        canvas.text(&content.app, &bold, slots.app.x, slots.app.width, color)?;
-        canvas.text(
-            &content.clock,
-            &normal,
-            slots.clock.x,
-            slots.clock.width,
-            color,
-        )?;
-
-        let position = POINT {
-            x: area.left,
-            y: area.top,
-        };
-        self.surface.draw(position, &canvas)?;
+        canvas.fill(&whole, 0, ground.look);
         self.surface
-            .set_blur(content.look.is_blurred(), size, &whole, 0)
+            .set_blur(ground.look.is_blurred(), size, &whole, 0)?;
+        self.background = Some((ground, canvas.clone()));
+        Ok(canvas)
     }
 }
 
@@ -187,6 +231,8 @@ impl Drop for TopBar {
 struct Widths {
     bar: i32,
     app: i32,
+    cpu: i32,
+    memory: i32,
     clock: i32,
 }
 
@@ -199,23 +245,30 @@ struct Slot {
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Slots {
     app: Slot,
+    cpu: Slot,
+    memory: Slot,
     clock: Slot,
 }
 
-/// The app name on the left gives way to the clock on the right.
+/// CPU, memory and clock line up from the right; the app name on the left gives way to them.
 fn arrange(widths: Widths, dpi: i32) -> Slots {
     let px = |v: i32| v * dpi / 96;
-    let (margin, gap) = (px(14), px(24));
-    let clock_x = widths.bar - margin - widths.clock;
+    let (margin, gap) = (px(14), px(20));
+    let before = |right: i32, width: i32| Slot {
+        x: right - width,
+        width,
+    };
+    let clock = before(widths.bar - margin, widths.clock);
+    let memory = before(clock.x - gap, widths.memory);
+    let cpu = before(memory.x - gap, widths.cpu);
     Slots {
         app: Slot {
             x: margin,
-            width: widths.app.min(clock_x - gap - margin).max(0),
+            width: widths.app.min(cpu.x - gap - margin).max(0),
         },
-        clock: Slot {
-            x: clock_x,
-            width: widths.clock,
-        },
+        cpu,
+        memory,
+        clock,
     }
 }
 
@@ -232,18 +285,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn app_name_never_reaches_the_clock() {
+    fn parts_never_overlap_or_leave_the_bar() {
         for dpi in [96, 120, 144] {
             for app in [0, 80, 400, 5000] {
                 let widths = Widths {
                     bar: 1280,
                     app,
+                    cpu: 60,
+                    memory: 90,
                     clock: 130,
                 };
-                let slots = arrange(widths, dpi);
-                assert!(slots.app.x + slots.app.width < slots.clock.x);
-                assert!(slots.clock.x + slots.clock.width < widths.bar);
-                assert!(slots.app.width <= app);
+                let Slots {
+                    app: name,
+                    cpu,
+                    memory,
+                    clock,
+                } = arrange(widths, dpi);
+                assert!(name.width <= app);
+                for pair in [name, cpu, memory, clock].windows(2) {
+                    assert!(pair[0].x + pair[0].width < pair[1].x, "{app} at {dpi}");
+                }
+                assert!(clock.x + clock.width < widths.bar);
             }
         }
     }

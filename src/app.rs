@@ -34,7 +34,7 @@ const SETTLED_TIMER: usize = 2;
 const CLOCK_TIMER: usize = 3;
 /// Slide steps come about 15 ms apart; a longer pause means the slide is over.
 const SETTLED_AFTER_MS: u32 = 50;
-/// Catches the few changes Windows sends no event for.
+/// Catches the few changes Windows sends no event for, and paces the CPU and memory readings.
 const SAFETY_INTERVAL_MS: u32 = 2000;
 
 thread_local! {
@@ -433,7 +433,10 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             schedule_clock(h);
         }
         WM_TIMER => {
-            with_app(App::look_for_taskbar);
+            with_app(|app| {
+                app.look_for_taskbar();
+                app.top_bar.measure_load();
+            });
             request(&WINDOWS_PENDING, WINDOWS_CHANGED);
             request(&SYNC_PENDING, SYNC);
         }

@@ -16,6 +16,7 @@ mod screen;
 mod settings;
 mod startup;
 mod surface;
+mod system_load;
 mod taskbar;
 mod top_bar;
 mod tray_icon;
