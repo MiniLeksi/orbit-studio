@@ -24,4 +24,4 @@
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.
 
 ## Stopped at
-2026-12-23: the desktop widgets are finished; notes have the chosen color.
+2026-12-23: the icon effect now steps aside while a dock icon is dragged; fixed, tested and installed.

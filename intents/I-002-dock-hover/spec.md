@@ -11,6 +11,7 @@ status: approved
 - **R-4:** The tray menu shall offer a switch for the effect, under "Show".
 - **R-5:** While an icon is enlarged, the light square Windows draws under the mouse shall not show. The active app shall stay marked.
 - **R-6:** When icons move because an app opens or closes, the enlarged icon shall follow or shrink back at once.
+- **R-8:** While a dock icon is dragged to another place, no enlarged icon shall show. A click alone, or a file dragged onto an icon, doesn't count as that.
 - **R-7:** While the mouse is away from the dock, the effect shall add no measurable CPU load.
 
 ## Design
@@ -23,6 +24,7 @@ status: approved
 - When the dock slides, its icons move or something covers it, the enlarged icon disappears at once. It returns 60 ms after the last movement, or 300 ms after the dock is uncovered, because the pill needs that long to come back.
 - What is behind the enlarged icon can change, for example when a click opens a window. Its new background is then estimated from the pixels right beside the button, which our picture doesn't cover. It counts once the icon is at full size and two readings agree.
 - The effect has its own thread, which exists only while the effect is on and no app is fullscreen. Nothing else in the program waits for it.
+- An icon counts as dragged once the mouse was pressed on it and moved as far as Windows itself asks for (4 pixels). The effect returns 300 ms after the button is released at the earliest, because Explorer still slides the icon into place for about 200 ms.
 - Buttons with a text label (taskbar set to never combine) are left alone: their icon isn't in the middle.
 - Icons are recognized by their app, not by their place, so the highlight an icon had before the mouse came is still known after a move.
 - Windows sometimes moves the taskbar in front of our window. The order is checked with every frame.
@@ -47,6 +49,8 @@ status: approved
 - The whole program with the effect: 21.7 MB, and 0 ms of CPU time in 10 seconds with the mouse away.
 - In two of 21 runs with that white window the effect hid for a third of a second and came back by itself. The length fits the pause after another window covers an icon; which window is not known. It never happened while logging.
 - The owner tried a real screenshot tool and dragging a file onto an icon in daily use: both looked normal.
+
+- Found in daily use afterwards: while an icon was dragged to another place, it disappeared, was cut off, or left patches. The effect kept covering the old places while Explorer moved the icons. Filmed with the real mouse: the effect showed in 95 of 124 checks during a drag before R-8, and in 0 of 125 after it. It came back 0.3 to 0.4 seconds after the drop.
 
 ## Flagged concerns
 1. Windows sends no event when the mouse reaches the dock, so its position has to be asked for (R-7).

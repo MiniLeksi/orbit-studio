@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Result;
 
@@ -30,6 +31,8 @@ const AFTER_MOVE: Duration = Duration::from_millis(60);
 const AFTER_BAD_PICTURE: Duration = Duration::from_millis(100);
 /// The pill behind the dock hides for fullscreen apps and screenshot tools, and comes back later.
 const AFTER_COVERED: Duration = Duration::from_millis(300);
+/// Explorer moves the icons itself while one is dragged, and slides it into place afterwards.
+const AFTER_DRAG: Duration = Duration::from_millis(300);
 /// How long a button may still show our drawing after we removed it.
 const AFTER_RELEASE: Duration = Duration::from_millis(60);
 
@@ -175,6 +178,34 @@ impl Active {
     }
 }
 
+/// Tells a click on an icon from picking it up.
+#[derive(Default)]
+enum Press {
+    #[default]
+    None,
+    /// Began somewhere else, for example with a file that is dragged onto an icon.
+    Elsewhere,
+    OnIcon(POINT),
+    Drag,
+}
+
+impl Press {
+    /// Windows calls it dragging from `limit` pixels on.
+    fn follow(&mut self, is_down: bool, mouse: POINT, is_on_icon: bool, limit: i32) {
+        *self = match *self {
+            _ if !is_down => Press::None,
+            Press::None if is_on_icon => Press::OnIcon(mouse),
+            Press::None => Press::Elsewhere,
+            Press::OnIcon(start)
+                if (mouse.x - start.x).abs().max((mouse.y - start.y).abs()) >= limit =>
+            {
+                Press::Drag
+            }
+            Press::Elsewhere | Press::OnIcon(_) | Press::Drag => return,
+        };
+    }
+}
+
 /// What to do before the next step.
 enum Next {
     Frame,
@@ -196,6 +227,7 @@ struct Effect {
     shades: HashMap<u64, Px>,
     active: Vec<Active>,
     released: Vec<(Item, Instant)>,
+    press: Press,
     /// Where the taskbar and its icon list were at the last step.
     place: (RECT, RECT),
     /// Pictures from before this moment don't count.
@@ -218,6 +250,7 @@ impl Effect {
             shades: HashMap::new(),
             active: vec![],
             released: vec![],
+            press: Press::None,
             place: Default::default(),
             calm_from: now,
             stepped: now,
@@ -234,6 +267,9 @@ impl Effect {
         // On failure, such as on the lock screen, the mouse counts as far away.
         unsafe { _ = GetCursorPos(&mut mouse) };
         let hovered = self.item_at(mouse, &bar).filter(|_| !is_out);
+        let limit = unsafe { GetSystemMetrics(SM_CXDRAG) };
+        let is_down = is_main_button_down();
+        self.press.follow(is_down, mouse, hovered.is_some(), limit);
         let disturbance = self.disturbance(&bar, is_out);
         let answer = self.camera.answer();
         let is_new = answer.is_some();
@@ -297,6 +333,9 @@ impl Effect {
         let place = (*bar, window_rect(self.taskbar.icon_list));
         let has_moved = std::mem::replace(&mut self.place, place) != place;
         let drawn: Vec<Item> = self.active.iter().map(|a| a.item).collect();
+        if matches!(self.press, Press::Drag) {
+            return Some(AFTER_DRAG);
+        }
         if is_out || is_uncovered(self.taskbar.window, bar, &drawn) {
             has_moved.then_some(AFTER_MOVE)
         } else {
@@ -434,6 +473,15 @@ impl Effect {
     }
 }
 
+fn is_main_button_down() -> bool {
+    unsafe {
+        // The keys are named by their place on the mouse, which left-handed people swap.
+        let is_swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+        let main = if is_swapped { VK_RBUTTON } else { VK_LBUTTON };
+        GetAsyncKeyState(main.0 as i32) < 0
+    }
+}
+
 fn is_fully_shown(bar: &RECT) -> bool {
     let height = bar.bottom - bar.top;
     let screen_bottom = unsafe { GetSystemMetrics(SM_CYSCREEN) };
@@ -502,6 +550,41 @@ mod tests {
         for (ours, windows) in growth.shade.iter().zip(NATIVE) {
             assert!((ours - windows).abs() <= 1.0);
         }
+    }
+
+    /// Follows the mouse, pressed or not, on an icon or not, and says whether it ends in a drag.
+    fn is_drag(steps: &[(bool, i32, i32, bool)]) -> bool {
+        let mut press = Press::None;
+        for &(is_down, x, y, is_on_icon) in steps {
+            press.follow(is_down, POINT { x, y }, is_on_icon, 4);
+        }
+        matches!(press, Press::Drag)
+    }
+
+    #[test]
+    fn picking_up_an_icon_is_a_drag_until_the_button_is_released() {
+        assert!(is_drag(&[(true, 100, 20, true), (true, 104, 20, true)]));
+        assert!(is_drag(&[(true, 100, 20, true), (true, 100, 16, true)]));
+        let there_and_back = [
+            (true, 100, 20, true),
+            (true, 200, -300, false),
+            (true, 100, 20, true),
+        ];
+        assert!(is_drag(&there_and_back));
+        let released = [there_and_back.as_slice(), &[(false, 100, 20, true)]].concat();
+        assert!(!is_drag(&released));
+    }
+
+    #[test]
+    fn a_click_and_a_file_from_elsewhere_are_no_drag_of_an_icon() {
+        assert!(!is_drag(&[(true, 100, 20, true), (true, 103, 18, true)]));
+        assert!(!is_drag(&[(false, 90, 20, true), (false, 200, 20, true)]));
+        let file = [
+            (true, 100, -500, false),
+            (true, 100, 20, true),
+            (true, 150, 20, true),
+        ];
+        assert!(!is_drag(&file));
     }
 
     /// Runs the real effect on the real taskbar beside an installed Orbit Studio:
