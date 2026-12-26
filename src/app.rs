@@ -283,7 +283,9 @@ impl App {
     fn click(&self, click: Option<top_bar::Click>) {
         match click {
             Some(top_bar::Click::Music(button)) => self.press(Some(button)),
-            Some(top_bar::Click::Calendar) => calendar::open(self.top_bar.under_date()),
+            Some(top_bar::Click::Calendar) => {
+                calendar::open(self.top_bar.under_date(), self.top_bar.dpi());
+            }
             None => {}
         }
     }

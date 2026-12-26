@@ -95,7 +95,7 @@ impl TopBar {
         })
     }
 
-    fn dpi(&self) -> i32 {
+    pub fn dpi(&self) -> i32 {
         unsafe { GetDpiForWindow(self.surface.paint) as i32 }
     }
 
