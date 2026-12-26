@@ -8,10 +8,10 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::w;
 
 use crate::accent::{self, Accent};
 use crate::active_app::program_path;
-use crate::screen::class_name;
 use crate::taskbar::window_rect;
 
 /// How long to wait for Windows to show the calendar. It is usually there within a tenth of this.
@@ -27,11 +27,11 @@ const GAP: i32 = 8;
 /// Opens the calendar floating under `corner`, the bottom right of the top bar, or closes it if it
 /// is open.
 pub fn open(corner: POINT, dpi: i32) {
-    let before = unsafe { GetForegroundWindow() }.0 as isize;
+    let old: Vec<isize> = shell_windows().map(|h| h.0 as isize).collect();
     // Windows' shortcut for its clock and calendar.
     press(&[VK_LWIN, VK_MENU, VK_D]);
-    // Windows shows the calendar where its clock was, so it is changed once it is there.
-    std::thread::spawn(move || dress(corner, dpi, before));
+    // Windows shows the calendar where its clock was, so it is changed as it appears.
+    std::thread::spawn(move || dress(corner, dpi, &old));
 }
 
 /// Presses the keys in this order and releases them in the opposite one.
@@ -53,10 +53,10 @@ fn press(keys: &[VIRTUAL_KEY]) {
     unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
 }
 
-/// Moves and shapes the calendar for as long as it is open. `before` was in front when the keys
-/// were pressed. If that was the calendar, it is closing now.
-fn dress(corner: POINT, dpi: i32, before: isize) {
-    let Some(calendar) = wait_for_calendar(before) else {
+/// Moves and shapes the calendar for as long as it is open. `old` are the windows that were there
+/// before the keys were pressed; when they close the calendar, no new one appears.
+fn dress(corner: POINT, dpi: i32, old: &[isize]) {
+    let Some(calendar) = wait_for_calendar(old) else {
         return;
     };
     let start = Instant::now();
@@ -66,22 +66,46 @@ fn dress(corner: POINT, dpi: i32, before: isize) {
         if !is_settling && unsafe { GetForegroundWindow() } != calendar {
             return;
         }
+        take_line_away(calendar);
         put(calendar, corner, dpi, &mut shaped);
         // Later it only changes when the user folds a part of it away.
-        std::thread::sleep(Duration::from_millis(if is_settling { 5 } else { 50 }));
+        std::thread::sleep(Duration::from_millis(if is_settling { 1 } else { 50 }));
     }
 }
 
-fn wait_for_calendar(before: isize) -> Option<HWND> {
+/// Windows makes a new window each time, hidden at first, and the line has to be off before it
+/// starts sliding in. So new windows of the shell lose it at once, and the one that comes to the
+/// front is the calendar.
+fn wait_for_calendar(old: &[isize]) -> Option<HWND> {
     let start = Instant::now();
     while start.elapsed() < PATIENCE {
-        let front = unsafe { GetForegroundWindow() };
-        if front.0 as isize != before && is_calendar(front) {
-            return Some(front);
+        for h in shell_windows().filter(|h| !old.contains(&(h.0 as isize))) {
+            if is_shell_experience(h) {
+                take_line_away(h);
+                if unsafe { GetForegroundWindow() } == h {
+                    return Some(h);
+                }
+            }
         }
-        std::thread::sleep(Duration::from_millis(5));
+        std::thread::sleep(Duration::from_millis(1));
     }
     None
+}
+
+/// The windows of the kind the calendar is, hidden ones too.
+fn shell_windows() -> impl Iterator<Item = HWND> {
+    let next = |after: Option<HWND>| {
+        let class = w!("Windows.UI.Core.CoreWindow");
+        unsafe { FindWindowExW(None, after, class, None) }.ok()
+    };
+    // The limit is for the case that windows change places while they are walked through.
+    std::iter::successors(next(None), move |h| next(Some(*h))).take(500)
+}
+
+/// The thin line along the sides that faced the screen stays square. Windows draws it again while
+/// it is showing the calendar, so it is taken away again and again.
+fn take_line_away(calendar: HWND) {
+    accent::set(calendar, Accent::Disabled);
 }
 
 /// Puts the calendar in its place and rounds its corners, once it has its size.
@@ -95,9 +119,6 @@ fn put(calendar: HWND, corner: POINT, dpi: i32, shaped: &mut SIZE) {
     if size.cx < NARROWEST {
         return;
     }
-    // Takes away the thin line along the sides that faced the screen, which stays square. Windows
-    // draws it again while it is still showing the calendar, so it is taken away every time.
-    accent::set(calendar, Accent::Disabled);
     if size != *shaped {
         round(calendar, size, RADIUS * dpi / 96);
         *shaped = size;
@@ -132,14 +153,13 @@ fn round(calendar: HWND, size: SIZE, radius: i32) {
 }
 
 /// The calendar's title is in the language of Windows, so it is known by its program.
-fn is_calendar(h: HWND) -> bool {
+fn is_shell_experience(h: HWND) -> bool {
     let mut process = 0;
     unsafe { GetWindowThreadProcessId(h, Some(&mut process)) };
-    class_name(h) == "Windows.UI.Core.CoreWindow"
-        && program_path(process).is_some_and(|path| {
-            let name = Path::new(&path).file_name();
-            name.is_some_and(|n| n.eq_ignore_ascii_case("ShellExperienceHost.exe"))
-        })
+    program_path(process).is_some_and(|path| {
+        let name = Path::new(&path).file_name();
+        name.is_some_and(|n| n.eq_ignore_ascii_case("ShellExperienceHost.exe"))
+    })
 }
 
 #[cfg(test)]

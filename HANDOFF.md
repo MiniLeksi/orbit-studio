@@ -26,4 +26,4 @@
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.
 
 ## Stopped at
-2026-12-26: the calendar under the date floats with clean rounded corners; filmed with the real mouse and installed.
+2026-12-26: no more flash of a square line when the calendar opens; 16 filmed openings were clean, installed.
