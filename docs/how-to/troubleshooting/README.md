@@ -14,4 +14,5 @@ area (`<area>.md`), and each entry follows [../../_templates/troubleshooting.md]
 | Symptom | Area | Status |
 |---|---|---|
 | A thin square line stays around the rounded calendar | [calendar](calendar.md) | active |
+| The icon at an end of the dock shows in a cut-out box | [dock](dock.md) | active |
 | A test copy shows no icon effect or does not start | [testing](testing.md) | active |

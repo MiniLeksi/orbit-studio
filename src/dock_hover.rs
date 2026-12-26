@@ -171,7 +171,7 @@ impl Active {
         if let (Some(before), Some(new)) = (before, new)
             && before.difference(&new) <= NEW_BACKGROUND
         {
-            self.behind = new;
+            self.behind = self.behind.updated(&new, NEW_BACKGROUND);
             self.maybe_behind = None;
             self.is_estimated = true;
         }
@@ -373,7 +373,8 @@ impl Effect {
             }
         }
         for (id, behind) in picture.behind {
-            if !self.covered().any(|c| c.id == id) {
+            // Covered when the picture was asked for is not the same as covered now.
+            if behind.is_exact && !self.covered().any(|c| c.id == id) {
                 self.backgrounds.insert(id, behind);
             }
         }

@@ -28,4 +28,4 @@
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.
 
 ## Stopped at
-2026-12-26: the music panel under the song is built, tested with the real mouse and installed.
+2026-12-26: the cut-out box around the icons at the ends of the dock is fixed, tested with the real mouse and installed ([troubleshooting](docs/how-to/troubleshooting/dock.md)).

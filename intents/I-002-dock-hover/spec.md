@@ -23,7 +23,8 @@ status: approved
 - Pictures and screen readings are taken on their own thread for all icons that are not enlarged, so the movement never waits and never reads itself back.
 - The reading thread checks the icons' places and whether another window covers the dock, before and after each reading. If anything differs, the reading is thrown away.
 - When the dock slides, its icons move or something covers it, the enlarged icon disappears at once. It returns 60 ms after the last movement, or 300 ms after the dock is uncovered, because the pill needs that long to come back.
-- What is behind the enlarged icon can change, for example when a click opens a window. Its new background is then estimated from the pixels right beside the button, which our picture doesn't cover. It counts once the icon is at full size and two readings agree.
+- What is behind the enlarged icon can change, for example when a click opens a window. Its new background is then estimated from the pixels right beside the button, which our picture doesn't cover. It counts once the icon is at full size and two readings agree. Only the rows in which something beside the button changed are taken from the estimate.
+- Only a background read while the button was uncovered when the picture was asked for is kept for the next visit: an estimate is wrong where the rounded end of the dock runs through the button.
 - The effect has its own thread, which exists only while the effect is on and no app is fullscreen. Nothing else in the program waits for it.
 - An icon counts as dragged once the mouse was pressed on it and moved as far as Windows itself asks for (4 pixels). The effect returns 300 ms after the button is released at the earliest, because Explorer still slides the icon into place for about 200 ms.
 - Behind a button, the background is read wherever the taskbar is at least 40% see-through. The highlight of the active app under the mouse is half solid; with the earlier limit of 60% its whole background was guessed, which squared off the rounded end of the dock.
@@ -57,6 +58,7 @@ status: approved
 - Found in daily use afterwards: while an icon was dragged to another place, it disappeared, was cut off, or left patches. The effect kept covering the old places while Explorer moved the icons. Filmed with the real mouse: the effect showed in 95 of 124 checks during a drag before R-8, and in 0 of 125 after it. It came back 0.3 to 0.4 seconds after the drop.
 
 - Found in daily use afterwards, with a preview open: a box around the icon that did not match the dock's end, the dock's background disappearing while the mouse was on the preview, and a faint second icon afterwards. All three were filmed with the real mouse before the change and were gone after it.
+- Found later: going back and forth between the last two icons could leave the end icon in a cut-out box with wallpaper above and below it. Seen in 11 of 40 rounds before the change; 0 of 40 after it, at both ends of the dock.
 
 ## Flagged concerns
 1. Windows sends no event when the mouse reaches the dock, so its position has to be asked for (R-7).

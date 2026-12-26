@@ -130,6 +130,9 @@ pub struct Background {
     pub pixels: Canvas,
     /// The columns directly beside the button, left and right. See-through where unknown.
     beside: Canvas,
+    /// Read while nothing of ours covered the button. Otherwise it is partly a guess, which
+    /// is wrong where the pill's rounded end runs through the button.
+    pub is_exact: bool,
 }
 
 impl Background {
@@ -140,6 +143,28 @@ impl Background {
         let rows = |b: &Self| b.beside.pixels.as_chunks::<2>().0.to_vec();
         let pairs = rows(self).into_iter().zip(rows(other));
         pairs.map(|(a, b)| row_difference(a, b)).fold(0.0, f32::max)
+    }
+
+    /// Takes over from `new` only the rows where something beside the button changed by more
+    /// than `noise`. The others stay as they were last seen.
+    pub fn updated(&self, new: &Self, noise: f32) -> Self {
+        let mut result = self.clone();
+        result.is_exact = false;
+        let width = self.pixels.width as usize;
+        let rows = self.beside.pixels.as_chunks::<2>().0;
+        for (y, (old, seen)) in rows
+            .iter()
+            .zip(new.beside.pixels.as_chunks::<2>().0)
+            .enumerate()
+        {
+            if row_difference(*old, *seen) <= noise {
+                continue;
+            }
+            let row = y * width..(y + 1) * width;
+            result.pixels.pixels[row.clone()].copy_from_slice(&new.pixels.pixels[row]);
+            result.beside.pixels[2 * y..2 * y + 2].copy_from_slice(seen);
+        }
+        result
     }
 }
 
@@ -210,6 +235,7 @@ pub fn background(
     is_known.then_some(Background {
         pixels: behind,
         beside,
+        is_exact: !covered.iter().any(|c| c.contains(&item.button.left)),
     })
 }
 
@@ -487,6 +513,59 @@ mod tests {
         assert_eq!(before.difference(&look(0.0, 0..50, &covered)), 0.0);
         assert_eq!(before.difference(&look(10.0, 0..50, &covered)), 10.0);
         assert_eq!(before.difference(&look(10.0, 0..1, &covered)), 10.0);
+    }
+
+    /// A pill that ends just right of the button, with a corner that reaches into it.
+    fn pill_end(x: i32, y: i32) -> Px {
+        let inside_corner = x < 80 || (8..42).contains(&y);
+        if x < 95 && inside_corner {
+            [120.0, 60.0, 80.0, 255.0]
+        } else {
+            wallpaper(x, y)
+        }
+    }
+
+    /// The button at the pill's end, as seen uncovered and then under our own drawing with
+    /// the left neighbor covered too.
+    fn end_of_the_dock(change: f32) -> (Background, Background) {
+        let bar = taskbar(SHADE);
+        let look = |shift: f32, covered: &[Range<i32>]| {
+            let pixels = paint(|x, y| {
+                let shift = if y < 4 { shift } else { 0.0 };
+                let [b, g, r, a] = pill_end(x, y);
+                over(at(&bar, x, y), [b + shift, g + shift, r + shift, a])
+            });
+            background(&Strip { left: 0, pixels }, &bar, &item(), covered).unwrap()
+        };
+        let both = [0..item().button.left, item().columns()];
+        (look(0.0, &[]), look(change, &both))
+    }
+
+    #[test]
+    fn a_guess_about_a_covered_button_is_not_taken_for_exact() {
+        let (seen, guessed) = end_of_the_dock(0.0);
+        assert!(seen.is_exact);
+        assert!(!guessed.is_exact);
+        // The corner is why: the guess puts wallpaper across the whole top row.
+        assert_close(
+            at(&guessed.pixels, 0, 2),
+            wallpaper(92, 2),
+            1.0,
+            "the guess",
+        );
+        assert_close(at(&seen.pixels, 0, 2), pill_end(30, 2), 2.0, "the reading");
+    }
+
+    #[test]
+    fn a_covered_button_changes_only_where_something_changed_beside_it() {
+        let (seen, same) = end_of_the_dock(0.0);
+        assert!(seen.updated(&same, 8.0).pixels.pixels == seen.pixels.pixels);
+        let (seen, lighter) = end_of_the_dock(30.0);
+        let updated = seen.updated(&lighter, 8.0);
+        let width = item().width() as usize;
+        assert!(updated.pixels.pixels[..4 * width] == lighter.pixels.pixels[..4 * width]);
+        assert!(updated.pixels.pixels[4 * width..] == seen.pixels.pixels[4 * width..]);
+        assert_eq!(updated.difference(&lighter), 0.0);
     }
 
     #[test]
