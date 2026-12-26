@@ -20,6 +20,7 @@ last three move to `docs/changelog/vX.Y.md`.
 - **widgets:** sticky notes, pictures and a music card with cover on the desktop, movable and remembered ([I-003](intents/I-003-desktop-widgets/plan.md))
 ### Changed
 ### Fixed
+- **dock:** no box around the icon, no vanishing dock and no double icon around taskbar previews ([I-002](intents/I-002-dock-hover/spec.md))
 - **dock:** icons no longer disappear or get cut off while one is dragged to another place ([I-002](intents/I-002-dock-hover/spec.md))
 - **bar:** windows that a program puts at the very top of the screen move below the bar ([I-001](intents/I-001-bar-dock-tray/plan.md))
 ### Removed

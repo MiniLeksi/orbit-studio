@@ -10,8 +10,9 @@ use crate::canvas::Canvas;
 /// Blue, green, red and alpha from 0 to 255, premultiplied like the pixels of a `Canvas`.
 pub type Px = [f32; 4];
 
-/// How see-through a pixel of the taskbar has to be for telling what is behind it.
-const SEE_THROUGH: f32 = 0.6;
+/// How see-through a pixel of the taskbar has to be for telling what is behind it. The highlight
+/// of the active app under the mouse is half solid, so this has to stay well below one half.
+const SEE_THROUGH: f32 = 0.4;
 
 /// One button of the taskbar, relative to the taskbar's top left corner.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -440,6 +441,33 @@ mod tests {
         }
         let everything = std::slice::from_ref(&(0..BAR.0));
         assert!(background(&screen, &bar, &item(), everything).is_none());
+    }
+
+    #[test]
+    fn the_background_is_read_through_the_highlight_of_a_hovered_active_app() {
+        // As strong as Windows draws it: half solid.
+        let strong = [92.0, 50.0, 67.0, 128.0];
+        let bar = taskbar(strong);
+        let behind = background(&screen(&bar), &bar, &item(), &[]).unwrap();
+        // Above the icon, where nothing but the highlight is.
+        for x in 0..item().width() {
+            let expected = wallpaper(item().button.left + x, 2);
+            assert_close(at(&behind.pixels, x, 2), expected, 2.0, &format!("{x}"));
+        }
+        // Wallpaper that doesn't change evenly tells a reading from a guess.
+        let uneven = |x: i32, y: i32| {
+            let [b, g, r, a] = wallpaper(x, y);
+            [if x == 61 { b + 40.0 } else { b }, g, r, a]
+        };
+        let pixels = paint(|x, y| over(at(&bar, x, y), uneven(x, y)));
+        let behind = background(&Strip { left: 0, pixels }, &bar, &item(), &[]).unwrap();
+        let x = 61 - item().button.left;
+        assert_close(
+            at(&behind.pixels, x, 2),
+            uneven(61, 2),
+            2.0,
+            "the odd column",
+        );
     }
 
     #[test]

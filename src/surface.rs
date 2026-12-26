@@ -2,12 +2,13 @@
 //! the blur sits slightly inside the painted shape, whose soft edge hides the steps.
 
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::{DWMWA_EXCLUDED_FROM_PEEK, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, Result, w};
+use windows::core::{BOOL, PCWSTR, Result, w};
 
 use crate::accent::{self, Accent};
 use crate::canvas::{Canvas, create_bitmap};
@@ -74,7 +75,7 @@ pub fn create_window(
             lpszClassName: class,
             ..Default::default()
         });
-        CreateWindowExW(
+        let window = CreateWindowExW(
             style | WS_EX_TOOLWINDOW,
             class,
             title,
@@ -87,7 +88,18 @@ pub fn create_window(
             None,
             Some(instance),
             None,
-        )
+        )?;
+        // Peek, as when the mouse is on a taskbar preview, would hide the bars along with the
+        // other windows.
+        let yes = BOOL::from(true);
+        // Without it the window merely fades during a peek.
+        _ = DwmSetWindowAttribute(
+            window,
+            DWMWA_EXCLUDED_FROM_PEEK,
+            (&raw const yes).cast(),
+            size_of::<BOOL>() as u32,
+        );
+        Ok(window)
     }
 }
 

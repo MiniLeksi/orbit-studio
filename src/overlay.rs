@@ -64,24 +64,35 @@ impl Overlay {
     }
 
     /// Windows brings the taskbar to the front now and then, which would put the small icon on
-    /// top of ours.
-    pub fn stay_in_front_of(&self, bar: HWND) {
-        unsafe {
-            let mut above = GetWindow(bar, GW_HWNDPREV).ok();
-            while let Some(h) = above {
-                if h == self.window {
-                    return;
-                }
-                above = GetWindow(h, GW_HWNDPREV).ok();
-            }
+    /// top of ours. False if we can't get back in front of it: after a visit to a taskbar preview
+    /// Windows may refuse, and our picture would only shimmer through the see-through taskbar.
+    pub fn stay_in_front_of(&self, bar: HWND) -> bool {
+        if self.is_in_front_of(bar) {
+            return true;
         }
-        // Tried again with the next picture.
+        // Failures show in the check below.
         _ = self.come_to_front(SET_WINDOW_POS_FLAGS(0));
+        self.is_in_front_of(bar)
+    }
+
+    fn is_in_front_of(&self, bar: HWND) -> bool {
+        let mut above = unsafe { GetWindow(bar, GW_HWNDPREV).ok() };
+        while let Some(h) = above {
+            if h == self.window {
+                return true;
+            }
+            above = unsafe { GetWindow(h, GW_HWNDPREV).ok() };
+        }
+        false
     }
 
     fn come_to_front(&self, more: SET_WINDOW_POS_FLAGS) -> Result<()> {
         let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | more;
         unsafe { SetWindowPos(self.window, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) }
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.is_shown
     }
 
     pub fn hide(&mut self) {

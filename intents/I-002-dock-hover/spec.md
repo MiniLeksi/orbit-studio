@@ -12,6 +12,7 @@ status: approved
 - **R-5:** While an icon is enlarged, the light square Windows draws under the mouse shall not show. The active app shall stay marked.
 - **R-6:** When icons move because an app opens or closes, the enlarged icon shall follow or shrink back at once.
 - **R-8:** While a dock icon is dragged to another place, no enlarged icon shall show. A click alone, or a file dragged onto an icon, doesn't count as that.
+- **R-9:** A taskbar preview and the desktop peek it starts shall not hide the bar, the dock or the tray, and no icon shall ever show twice.
 - **R-7:** While the mouse is away from the dock, the effect shall add no measurable CPU load.
 
 ## Design
@@ -25,6 +26,9 @@ status: approved
 - What is behind the enlarged icon can change, for example when a click opens a window. Its new background is then estimated from the pixels right beside the button, which our picture doesn't cover. It counts once the icon is at full size and two readings agree.
 - The effect has its own thread, which exists only while the effect is on and no app is fullscreen. Nothing else in the program waits for it.
 - An icon counts as dragged once the mouse was pressed on it and moved as far as Windows itself asks for (4 pixels). The effect returns 300 ms after the button is released at the earliest, because Explorer still slides the icon into place for about 200 ms.
+- Behind a button, the background is read wherever the taskbar is at least 40% see-through. The highlight of the active app under the mouse is half solid; with the earlier limit of 60% its whole background was guessed, which squared off the rounded end of the dock.
+- All windows of the program are left out of Windows' peek, which otherwise hides them while the mouse is on a preview.
+- After a visit to a preview Windows keeps the taskbar in front of our window while the preview stays open. The enlarged icon is then not shown, because it would only shimmer through the see-through taskbar behind the real one. It works again once the preview closes, a few seconds later.
 - Buttons with a text label (taskbar set to never combine) are left alone: their icon isn't in the middle.
 - Icons are recognized by their app, not by their place, so the highlight an icon had before the mouse came is still known after a move.
 - Windows sometimes moves the taskbar in front of our window. The order is checked with every frame.
@@ -51,6 +55,8 @@ status: approved
 - The owner tried a real screenshot tool and dragging a file onto an icon in daily use: both looked normal.
 
 - Found in daily use afterwards: while an icon was dragged to another place, it disappeared, was cut off, or left patches. The effect kept covering the old places while Explorer moved the icons. Filmed with the real mouse: the effect showed in 95 of 124 checks during a drag before R-8, and in 0 of 125 after it. It came back 0.3 to 0.4 seconds after the drop.
+
+- Found in daily use afterwards, with a preview open: a box around the icon that did not match the dock's end, the dock's background disappearing while the mouse was on the preview, and a faint second icon afterwards. All three were filmed with the real mouse before the change and were gone after it.
 
 ## Flagged concerns
 1. Windows sends no event when the mouse reaches the dock, so its position has to be asked for (R-7).

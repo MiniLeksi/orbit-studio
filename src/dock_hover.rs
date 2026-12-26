@@ -298,10 +298,14 @@ impl Effect {
             self.overlay.hide();
             return Next::Pause(if is_near { WATCH_NEAR } else { WATCH_FAR });
         }
-        if is_moving || is_new {
+        if !self.overlay.stay_in_front_of(self.taskbar.window) {
+            self.overlay.hide();
+            return Next::Pause(WATCH_NEAR);
+        }
+        // A picture that was hidden has to be shown again, even if nothing moves.
+        if is_moving || is_new || !self.overlay.is_shown() {
             self.draw(&bar);
         }
-        self.overlay.stay_in_front_of(self.taskbar.window);
         if is_moving {
             Next::Frame
         } else {

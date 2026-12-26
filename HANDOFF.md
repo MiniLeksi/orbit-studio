@@ -13,6 +13,8 @@
 - [I-002 spec](intents/I-002-dock-hover/spec.md), [I-002 plan](intents/I-002-dock-hover/plan.md)
 
 ## Open
+- Icon effect: it stays off for a few seconds while a preview that was visited is still open.
+- Live tests: never start a second copy while one waits or runs ([testing](docs/how-to/troubleshooting/testing.md)).
 - Icon effect: the owner tried a real screenshot tool and dragging a file, both normal. Not tried: a real Explorer restart.
 - Live test of the effect beside an installed copy: `cargo test --release real_dock -- --ignored --nocapture`, with someone moving the mouse.
 - Widgets: open is whether cards and text are back after a PC restart.
@@ -24,4 +26,4 @@
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.
 
 ## Stopped at
-2026-12-23: the icon effect now steps aside while a dock icon is dragged; fixed, tested and installed.
+2026-12-26: the glitches around taskbar previews are fixed, tested and installed.
