@@ -95,6 +95,9 @@ fn put(calendar: HWND, corner: POINT, dpi: i32, shaped: &mut SIZE) {
     if size.cx < NARROWEST {
         return;
     }
+    // Takes away the thin line along the sides that faced the screen, which stays square. Windows
+    // draws it again while it is still showing the calendar, so it is taken away every time.
+    accent::set(calendar, Accent::Disabled);
     if size != *shaped {
         round(calendar, size, RADIUS * dpi / 96);
         *shaped = size;
@@ -126,8 +129,6 @@ fn round(calendar: HWND, size: SIZE, radius: i32) {
             _ = DeleteObject(shape.into());
         }
     }
-    // Takes away the thin line along the sides that faced the screen, which stays square.
-    accent::set(calendar, Accent::Disabled);
 }
 
 /// The calendar's title is in the language of Windows, so it is known by its program.

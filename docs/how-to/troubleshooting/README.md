@@ -13,4 +13,5 @@ area (`<area>.md`), and each entry follows [../../_templates/troubleshooting.md]
 ## Index (by symptom)
 | Symptom | Area | Status |
 |---|---|---|
+| A thin square line stays around the rounded calendar | [calendar](calendar.md) | active |
 | A test copy shows no icon effect or does not start | [testing](testing.md) | active |
