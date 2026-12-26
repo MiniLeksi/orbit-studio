@@ -23,7 +23,7 @@ status: approved
 - Pictures and screen readings are taken on their own thread for all icons that are not enlarged, so the movement never waits and never reads itself back.
 - The reading thread checks the icons' places and whether another window covers the dock, before and after each reading. If anything differs, the reading is thrown away.
 - When the dock slides, its icons move or something covers it, the enlarged icon disappears at once. It returns 60 ms after the last movement, or 300 ms after the dock is uncovered, because the pill needs that long to come back.
-- What is behind the enlarged icon can change, for example when a click opens a window. Its new background is then estimated from the pixels right beside the button, which our picture doesn't cover. It counts once the icon is at full size and two readings agree. Only the rows in which something beside the button changed are taken from the estimate.
+- What is behind the enlarged icon can change, for example when a click opens a window. Its new background is then the one last read, changed by as much as the pixels right beside the button changed, which our picture doesn't cover; only that change is blended across, so the pill's rounded end stays where it is. It counts once the icon is at full size and two readings agree.
 - Only a background read while the button was uncovered when the picture was asked for is kept for the next visit: an estimate is wrong where the rounded end of the dock runs through the button.
 - The effect has its own thread, which exists only while the effect is on and no app is fullscreen. Nothing else in the program waits for it.
 - An icon counts as dragged once the mouse was pressed on it and moved as far as Windows itself asks for (4 pixels). The effect returns 300 ms after the button is released at the earliest, because Explorer still slides the icon into place for about 200 ms.
@@ -59,8 +59,9 @@ status: approved
 
 - Found in daily use afterwards, with a preview open: a box around the icon that did not match the dock's end, the dock's background disappearing while the mouse was on the preview, and a faint second icon afterwards. All three were filmed with the real mouse before the change and were gone after it.
 - Found later: going back and forth between the last two icons could leave the end icon in a cut-out box with wallpaper above and below it. Seen in 11 of 40 rounds before the change; 0 of 40 after it, at both ends of the dock.
+- Found next: over a moving wallpaper, resting on the end icon for a few seconds faded its top from the dock's color to the wallpaper's. Filmed before the change; after it the rounded end stayed whole through the same moves. A very faint difference in shade around the enlarged icon can still show while the wallpaper moves.
 
 ## Flagged concerns
 1. Windows sends no event when the mouse reaches the dock, so its position has to be asked for (R-7).
-2. The estimated background of an enlarged icon is a smooth blend from left to right; sharp text behind a see-through dock looks smeared there until the mouse leaves.
+2. Over something that moves behind the dock, the background of an enlarged icon is only approximated until the mouse leaves: what moved inside the button is not seen.
 3. While an icon is enlarged its active mark stays as it was before the mouse came. After a click it only changes once the mouse leaves.

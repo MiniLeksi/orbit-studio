@@ -145,24 +145,32 @@ impl Background {
         pairs.map(|(a, b)| row_difference(a, b)).fold(0.0, f32::max)
     }
 
-    /// Takes over from `new` only the rows where something beside the button changed by more
-    /// than `noise`. The others stay as they were last seen.
-    pub fn updated(&self, new: &Self, noise: f32) -> Self {
+    /// This background, as it was seen, after what is beside the button changed to what `now`
+    /// has there. Only the change is blended across, so shapes such as the pill's rounded end
+    /// stay where they are, also over a wallpaper that moves.
+    pub fn changed_as_beside(&self, now: &Self) -> Self {
         let mut result = self.clone();
         result.is_exact = false;
-        let width = self.pixels.width as usize;
-        let rows = self.beside.pixels.as_chunks::<2>().0;
-        for (y, (old, seen)) in rows
-            .iter()
-            .zip(new.beside.pixels.as_chunks::<2>().0)
-            .enumerate()
-        {
-            if row_difference(*old, *seen) <= noise {
-                continue;
+        let width = self.pixels.width;
+        for y in 0..self.pixels.height {
+            let [left, right]: [Option<Px>; 2] = std::array::from_fn(|side| {
+                let old = at(&self.beside, side as i32, y);
+                let new = at(&now.beside, side as i32, y);
+                if new[3] > 0.0 {
+                    set(&mut result.beside, side as i32, y, new);
+                }
+                let is_known = old[3] > 0.0 && new[3] > 0.0;
+                is_known.then(|| std::array::from_fn(|i| new[i] - old[i]))
+            });
+            // With one side unknown, the change on the other one has to do for both.
+            let (from, to) = (left.or(right), right.or(left));
+            let (from, to) = (from.unwrap_or_default(), to.unwrap_or_default());
+            for x in 0..width {
+                let t = (x + 1) as f32 / (width + 1) as f32;
+                let c = at(&self.pixels, x, y);
+                let moved = std::array::from_fn(|i| c[i] + from[i] * (1.0 - t) + to[i] * t);
+                set(&mut result.pixels, x, y, moved);
             }
-            let row = y * width..(y + 1) * width;
-            result.pixels.pixels[row.clone()].copy_from_slice(&new.pixels.pixels[row]);
-            result.beside.pixels[2 * y..2 * y + 2].copy_from_slice(seen);
         }
         result
     }
@@ -515,57 +523,53 @@ mod tests {
         assert_eq!(before.difference(&look(10.0, 0..1, &covered)), 10.0);
     }
 
-    /// A pill that ends just right of the button, with a corner that reaches into it.
-    fn pill_end(x: i32, y: i32) -> Px {
+    /// A see-through pill that ends just right of the button, with a corner that reaches into
+    /// it, over a wallpaper that is `shift` lighter than usual.
+    fn pill_end(x: i32, y: i32, shift: f32) -> Px {
+        let [b, g, r, a] = wallpaper(x, y);
+        let wall = [b + shift, g + shift, r + shift, a];
         let inside_corner = x < 80 || (8..42).contains(&y);
         if x < 95 && inside_corner {
-            [120.0, 60.0, 80.0, 255.0]
+            over([120.0, 20.0, 40.0, 153.0], wall)
         } else {
-            wallpaper(x, y)
+            wall
         }
     }
 
-    /// The button at the pill's end, as seen uncovered and then under our own drawing with
-    /// the left neighbor covered too.
-    fn end_of_the_dock(change: f32) -> (Background, Background) {
+    fn look_at_the_end(shift: f32, covered: &[Range<i32>]) -> Background {
         let bar = taskbar(SHADE);
-        let look = |shift: f32, covered: &[Range<i32>]| {
-            let pixels = paint(|x, y| {
-                let shift = if y < 4 { shift } else { 0.0 };
-                let [b, g, r, a] = pill_end(x, y);
-                over(at(&bar, x, y), [b + shift, g + shift, r + shift, a])
-            });
-            background(&Strip { left: 0, pixels }, &bar, &item(), covered).unwrap()
-        };
-        let both = [0..item().button.left, item().columns()];
-        (look(0.0, &[]), look(change, &both))
+        let pixels = paint(|x, y| over(at(&bar, x, y), pill_end(x, y, shift)));
+        background(&Strip { left: 0, pixels }, &bar, &item(), covered).unwrap()
     }
 
     #[test]
     fn a_guess_about_a_covered_button_is_not_taken_for_exact() {
-        let (seen, guessed) = end_of_the_dock(0.0);
+        let seen = look_at_the_end(0.0, &[]);
+        let both = [0..item().button.left, item().columns()];
+        let guessed = look_at_the_end(0.0, &both);
         assert!(seen.is_exact);
         assert!(!guessed.is_exact);
         // The corner is why: the guess puts wallpaper across the whole top row.
-        assert_close(
-            at(&guessed.pixels, 0, 2),
-            wallpaper(92, 2),
-            1.0,
-            "the guess",
-        );
-        assert_close(at(&seen.pixels, 0, 2), pill_end(30, 2), 2.0, "the reading");
+        let bare = wallpaper(92, 2);
+        assert_close(at(&guessed.pixels, 0, 2), bare, 1.0, "the guess");
+        let pill = pill_end(item().button.left, 2, 0.0);
+        assert_close(at(&seen.pixels, 0, 2), pill, 2.0, "the reading");
     }
 
     #[test]
-    fn a_covered_button_changes_only_where_something_changed_beside_it() {
-        let (seen, same) = end_of_the_dock(0.0);
-        assert!(seen.updated(&same, 8.0).pixels.pixels == seen.pixels.pixels);
-        let (seen, lighter) = end_of_the_dock(30.0);
-        let updated = seen.updated(&lighter, 8.0);
-        let width = item().width() as usize;
-        assert!(updated.pixels.pixels[..4 * width] == lighter.pixels.pixels[..4 * width]);
-        assert!(updated.pixels.pixels[4 * width..] == seen.pixels.pixels[4 * width..]);
-        assert_eq!(updated.difference(&lighter), 0.0);
+    fn the_round_end_stays_when_the_wallpaper_behind_it_changes() {
+        let seen = look_at_the_end(0.0, &[]);
+        let covered = [item().columns()];
+        let same = seen.changed_as_beside(&look_at_the_end(0.0, &covered));
+        assert!(same.pixels.pixels == seen.pixels.pixels);
+        let now = look_at_the_end(30.0, &covered);
+        let moved = seen.changed_as_beside(&now);
+        assert_eq!(moved.difference(&now), 0.0);
+        // Through the pill less of the change shows than beside it, so this is close, not exact.
+        for x in 0..item().width() {
+            let expected = pill_end(item().button.left + x, 2, 30.0);
+            assert_close(at(&moved.pixels, x, 2), expected, 20.0, &format!("{x}"));
+        }
     }
 
     #[test]

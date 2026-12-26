@@ -24,6 +24,6 @@ last three move to `docs/changelog/vX.Y.md`.
 ### Fixed
 - **dock:** no box around the icon, no vanishing dock and no double icon around taskbar previews ([I-002](intents/I-002-dock-hover/spec.md))
 - **dock:** icons no longer disappear or get cut off while one is dragged to another place ([I-002](intents/I-002-dock-hover/spec.md))
-- **dock:** the icons at the ends of the dock no longer get a cut-out box after quick back-and-forth moves ([I-002](intents/I-002-dock-hover/spec.md))
+- **dock:** the icons at the ends of the dock no longer get a cut-out box, also over a moving wallpaper ([I-002](intents/I-002-dock-hover/spec.md))
 - **bar:** windows that a program puts at the very top of the screen move below the bar ([I-001](intents/I-001-bar-dock-tray/plan.md))
 ### Removed

@@ -148,10 +148,11 @@ impl Growth {
 struct Active {
     item: Item,
     parts: Parts,
+    /// The background as it was read before the button was covered, and as we draw it now.
+    seen: Background,
     behind: Background,
     /// A different background, seen once. The second time it counts.
     maybe_behind: Option<Background>,
-    is_estimated: bool,
     native: Px,
     growth: Growth,
 }
@@ -171,9 +172,8 @@ impl Active {
         if let (Some(before), Some(new)) = (before, new)
             && before.difference(&new) <= NEW_BACKGROUND
         {
-            self.behind = self.behind.updated(&new, NEW_BACKGROUND);
+            self.behind = self.seen.changed_as_beside(&new);
             self.maybe_behind = None;
-            self.is_estimated = true;
         }
     }
 }
@@ -423,9 +423,9 @@ impl Effect {
         self.active.push(Active {
             item,
             parts: magnifier::take_apart(bar, &item),
+            seen: behind.clone(),
             behind,
             maybe_behind: None,
-            is_estimated: false,
             native: magnifier::highlight(bar, &item),
             growth: Growth::new(shade),
         });
@@ -443,7 +443,7 @@ impl Effect {
                 continue;
             }
             self.released.push((active.item, now));
-            if !active.is_estimated {
+            if active.behind.is_exact {
                 // Still right if the mouse comes back at once.
                 self.backgrounds.insert(active.item.id, active.behind);
             }

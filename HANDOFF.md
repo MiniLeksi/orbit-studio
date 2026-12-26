@@ -14,6 +14,7 @@
 - [I-002 spec](intents/I-002-dock-hover/spec.md), [I-002 plan](intents/I-002-dock-hover/plan.md)
 
 ## Open
+- Icon effect: a very faint difference in shade around the enlarged icon can show over a moving wallpaper.
 - Music panel: previous and next, a song change while it is open and a fullscreen app have not been tried live.
 - Icon effect: it stays off for a few seconds while a preview that was visited is still open.
 - Live tests: never start a second copy while one waits or runs ([testing](docs/how-to/troubleshooting/testing.md)).
@@ -28,4 +29,4 @@
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.
 
 ## Stopped at
-2026-12-26: the cut-out box around the icons at the ends of the dock is fixed, tested with the real mouse and installed ([troubleshooting](docs/how-to/troubleshooting/dock.md)).
+2026-12-26: the cut-out box around the icons at the ends of the dock is fixed, also over a moving wallpaper, tested with the real mouse and installed ([troubleshooting](docs/how-to/troubleshooting/dock.md)).
