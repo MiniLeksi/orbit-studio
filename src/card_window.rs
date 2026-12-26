@@ -93,6 +93,26 @@ pub fn create(owner: HWND) -> Result<Surface> {
     Surface::around(window, title, WINDOW_EX_STYLE(0))
 }
 
+/// The window of the music panel: it reports the mouse like a card, but floats above everything.
+pub fn create_popup(owner: HWND) -> Result<Surface> {
+    let title = w!("Orbit Studio music panel");
+    let style = WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST;
+    let class = w!("OrbitStudioPopup");
+    let window = surface::create_window(class, title, style, Some(popup_procedure))?;
+    unsafe { SetWindowLongPtrW(window, GWLP_USERDATA, owner.0 as isize) };
+    Surface::around(window, title, WS_EX_TOPMOST)
+}
+
+/// Unlike a card, it may be moved to the front.
+unsafe extern "system" fn popup_procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            WM_WINDOWPOSCHANGING => DefWindowProcW(h, m, w, l),
+            _ => procedure(h, m, w, l),
+        }
+    }
+}
+
 unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {

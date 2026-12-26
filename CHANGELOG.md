@@ -18,6 +18,7 @@ last three move to `docs/changelog/vX.Y.md`.
 - **app:** on/off switch for each part ([I-001](intents/I-001-bar-dock-tray/plan.md))
 - **dock:** the icon under the mouse grows, with an "Icon effect" switch ([I-002](intents/I-002-dock-hover/plan.md))
 - **bar:** a click on the date opens the Windows calendar under it, floating with rounded corners ([I-001](intents/I-001-bar-dock-tray/spec.md))
+- **bar:** the song sits in a capsule that opens a floating panel with cover, progress line and buttons ([I-004](intents/I-004-music-island/spec.md))
 - **widgets:** sticky notes, pictures and a music card with cover on the desktop, movable and remembered ([I-003](intents/I-003-desktop-widgets/plan.md))
 ### Changed
 ### Fixed

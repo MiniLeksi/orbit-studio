@@ -11,6 +11,8 @@ mod clock;
 mod dock_camera;
 mod dock_hover;
 mod icon_meter;
+mod island;
+mod island_panel;
 mod layout;
 mod look;
 mod magnifier;

@@ -5,14 +5,16 @@
 
 ## Now
 - **Active:** none
-- **Stage:** I-001, I-002 and I-003 are done, installed and on GitHub
-- **Next step:** the owner picks the next idea; ideas so far are under "Parked" in [intents/README.md](intents/README.md)
+- **Stage:** I-001 to I-004 are done, installed and on GitHub
+- **Next step:** the owner tries the music panel; other ideas are under "Parked" in [intents/README.md](intents/README.md)
 
 ## Recently changed
+- [I-004 spec](intents/I-004-music-island/spec.md), [I-004 plan](intents/I-004-music-island/plan.md)
 - [I-003 spec](intents/I-003-desktop-widgets/spec.md), [I-003 plan](intents/I-003-desktop-widgets/plan.md)
 - [I-002 spec](intents/I-002-dock-hover/spec.md), [I-002 plan](intents/I-002-dock-hover/plan.md)
 
 ## Open
+- Music panel: previous and next, a song change while it is open and a fullscreen app have not been tried live.
 - Icon effect: it stays off for a few seconds while a preview that was visited is still open.
 - Live tests: never start a second copy while one waits or runs ([testing](docs/how-to/troubleshooting/testing.md)).
 - Icon effect: the owner tried a real screenshot tool and dragging a file, both normal. Not tried: a real Explorer restart.
@@ -26,4 +28,4 @@
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.
 
 ## Stopped at
-2026-12-26: no more flash of a square line when the calendar opens; 16 filmed openings were clean, installed.
+2026-12-26: the music panel under the song is built, tested with the real mouse and installed.

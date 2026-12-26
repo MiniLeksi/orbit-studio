@@ -110,7 +110,7 @@ pub fn draw(
     Ok(canvas)
 }
 
-fn centered(
+pub fn centered(
     canvas: &mut Canvas,
     symbol: &str,
     font: &Font,

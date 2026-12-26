@@ -15,7 +15,7 @@ use crate::canvas::{Canvas, Font};
 use crate::clock::Clock;
 use crate::layout::Pill;
 use crate::look::Look;
-use crate::media::{Button, Song};
+use crate::media::Song;
 use crate::parts::{Part, Parts};
 use crate::surface::Surface;
 use crate::system_load::{Load, LoadMeter};
@@ -24,9 +24,11 @@ use crate::system_load::{Load, LoadMeter};
 pub const MESSAGE: u32 = WM_APP + 6;
 const HEIGHT: i32 = 28;
 const FONT_SIZE: i32 = 12;
-const SYMBOL_SIZE: i32 = 11;
 /// Room around the date that reacts to the mouse too.
 const DATE_PADDING: i32 = 8;
+/// The capsule around the song: room beside the text, and to the edges of the bar.
+const CAPSULE_PADDING: i32 = 14;
+const CAPSULE_INSET: i32 = 3;
 
 #[derive(Clone, PartialEq, Debug)]
 struct Content {
@@ -35,6 +37,7 @@ struct Content {
     song: Option<Song>,
     /// What a click would do where the mouse is.
     hovered: Option<Click>,
+    is_panel_open: bool,
     /// Empty until the first measurement, but the room is already kept.
     cpu: Option<String>,
     memory: Option<String>,
@@ -45,7 +48,8 @@ struct Content {
 /// What a click in the bar asks for.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Click {
-    Music(Button),
+    /// The song, which opens the music panel.
+    Song,
     /// The date and clock.
     Calendar,
 }
@@ -64,8 +68,9 @@ pub struct TopBar {
     active_app: ActiveApp,
     clock: Clock,
     hovered: Option<Click>,
-    /// Where the music was drawn last, to know what a click hits.
-    music: Option<MusicSlots>,
+    /// The capsule around the song, as drawn last.
+    song: Option<Slot>,
+    is_panel_open: bool,
     /// The columns where a click opens the calendar, as drawn last.
     calendar: Option<Range<i32>>,
     load_meter: LoadMeter,
@@ -84,7 +89,8 @@ impl TopBar {
             active_app: ActiveApp::new(),
             clock: Clock::new(),
             hovered: None,
-            music: None,
+            song: None,
+            is_panel_open: false,
             calendar: None,
             load_meter: LoadMeter::new(),
             load: None,
@@ -166,15 +172,29 @@ impl TopBar {
 
     /// Reacts to the mouse; `x` counts from the left end of the bar. Returns what was clicked.
     pub fn mouse(&mut self, message: u32, x: i32) -> Option<Click> {
-        let hit = self.music.and_then(|music| music.button_at(x));
-        let song = self.drawn.as_ref().and_then(|d| d.song.as_ref());
-        let button = hit.filter(|b| song.is_some_and(|s| s.allows(*b)));
+        let is_on_song = self.song.is_some_and(|s| (s.x..s.x + s.width).contains(&x));
         let is_on_date = self.calendar.as_ref().is_some_and(|c| c.contains(&x));
-        let usable = button
-            .map(Click::Music)
+        let usable = is_on_song
+            .then_some(Click::Song)
             .or(is_on_date.then_some(Click::Calendar));
         self.hovered = usable.filter(|_| message != WM_MOUSELEAVE);
         usable.filter(|_| message == WM_LBUTTONUP)
+    }
+
+    /// The capsule around the song, on screen.
+    pub fn song_area(&self) -> Option<RECT> {
+        let inset = CAPSULE_INSET * self.dpi() / 96;
+        self.song.map(|song| RECT {
+            left: self.area.left + song.x,
+            top: self.area.top + inset,
+            right: self.area.left + song.x + song.width,
+            bottom: self.area.bottom - inset,
+        })
+    }
+
+    /// While the music panel is open, the capsule stays highlighted.
+    pub fn set_panel_open(&mut self, is_open: bool) {
+        self.is_panel_open = is_open;
     }
 
     /// Where something opened from the date belongs: under the right end of the bar.
@@ -206,6 +226,7 @@ impl TopBar {
             app: app_name.then(|| self.active_app.name().to_owned()),
             song: song.filter(|_| parts.shows(Part::Music)),
             hovered: self.hovered,
+            is_panel_open: self.is_panel_open,
             cpu,
             memory,
             clock: parts.shows(Part::Clock).then(|| self.clock.text()),
@@ -270,12 +291,25 @@ impl TopBar {
                 canvas.text(text, font, slot.x, slot.width, color)?;
             }
         }
-        if let (Some(song), Some(music)) = (&content.song, &slots.music) {
-            let place = music.text;
-            canvas.text(&song.text(), &normal, place.x, place.width, color)?;
-            draw_buttons(&mut canvas, content, song, music)?;
+        if let (Some(song), Some(capsule)) = (&content.song, slots.song) {
+            let px = |v: i32| v * dpi / 96;
+            let area = Pill {
+                left: capsule.x,
+                top: px(CAPSULE_INSET),
+                right: capsule.x + capsule.width,
+                bottom: canvas.height - px(CAPSULE_INSET),
+            };
+            let is_lit = content.is_panel_open || content.hovered == Some(Click::Song);
+            let strength = if is_lit { 22 } else { 10 };
+            canvas.highlight(&area, (area.bottom - area.top) / 2, color, strength);
+            let text = song.text();
+            let width = normal
+                .width(&text)
+                .min(capsule.width - 2 * px(CAPSULE_PADDING));
+            let x = capsule.x + (capsule.width - width) / 2;
+            canvas.text(&text, &normal, x, width, color)?;
         }
-        self.music = slots.music;
+        self.song = slots.song;
         let position = POINT {
             x: area.left,
             y: area.top,
@@ -310,50 +344,6 @@ impl TopBar {
     }
 }
 
-fn draw_buttons(
-    canvas: &mut Canvas,
-    content: &Content,
-    song: &Song,
-    music: &MusicSlots,
-) -> Result<()> {
-    let Ground { look, dpi, .. } = content.ground;
-    let px = |v: i32| v * dpi / 96;
-    let symbols = Font::symbols(px(SYMBOL_SIZE));
-    let color = look.color.contrast();
-    for (button, slot) in Button::ALL.into_iter().zip(music.buttons) {
-        if content.hovered == Some(Click::Music(button)) {
-            let area = Pill {
-                left: slot.x,
-                top: px(3),
-                right: slot.x + slot.width,
-                bottom: canvas.height - px(3),
-            };
-            canvas.highlight(&area, px(5), color, 20);
-        }
-        let symbol = button.symbol(song.is_playing);
-        let shade = if song.allows(button) {
-            color
-        } else {
-            color.mix(look.color, 60)
-        };
-        let width = symbols.width(symbol);
-        canvas.text(
-            symbol,
-            &symbols,
-            slot.x + (slot.width - width) / 2,
-            width,
-            shade,
-        )?;
-    }
-    Ok(())
-}
-
-impl Drop for TopBar {
-    fn drop(&mut self) {
-        self.release();
-    }
-}
-
 /// `None` for a part that isn't shown.
 #[derive(Clone, Copy)]
 struct Widths {
@@ -374,24 +364,10 @@ struct Slot {
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Slots {
     app: Option<Slot>,
-    music: Option<MusicSlots>,
+    song: Option<Slot>,
     cpu: Option<Slot>,
     memory: Option<Slot>,
     clock: Option<Slot>,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-struct MusicSlots {
-    buttons: [Slot; 3],
-    text: Slot,
-}
-
-impl MusicSlots {
-    fn button_at(&self, x: i32) -> Option<Button> {
-        let hit = |slot: &Slot| (slot.x..slot.x + slot.width).contains(&x);
-        let index = self.buttons.iter().position(hit)?;
-        Some(Button::ALL[index])
-    }
 }
 
 /// Up to the very end of the bar, so that a click in the corner of the screen counts.
@@ -430,12 +406,12 @@ fn arrange(widths: Widths, dpi: i32) -> Slots {
         width: width.min(limit).max(0),
     });
     let from = app.map_or(margin, |app| app.x + app.width + gap);
-    let music = widths
+    let song = widths
         .song
-        .and_then(|song| arrange_music(widths.bar, from, to, song, dpi));
+        .and_then(|song| arrange_song(widths.bar, from, to, song, dpi));
     Slots {
         app,
-        music,
+        song,
         cpu,
         memory,
         clock,
@@ -443,26 +419,17 @@ fn arrange(widths: Widths, dpi: i32) -> Slots {
 }
 
 /// `None` when there is too little room between `from` and `to` to read anything.
-fn arrange_music(bar: i32, from: i32, to: i32, song: i32, dpi: i32) -> Option<MusicSlots> {
+fn arrange_song(bar: i32, from: i32, to: i32, song: i32, dpi: i32) -> Option<Slot> {
     let px = |v: i32| v * dpi / 96;
-    let (button, gap) = (px(28), px(8));
-    let around = 3 * button + gap;
+    let around = 2 * px(CAPSULE_PADDING);
     let room = to - from - around;
     if room < px(60) {
         return None;
     }
-    let text = song.min(px(360)).min(room);
-    let width = around + text;
-    let x = ((bar - width) / 2).clamp(from, to - width);
-    Some(MusicSlots {
-        buttons: [0, 1, 2].map(|i| Slot {
-            x: x + i * button,
-            width: button,
-        }),
-        text: Slot {
-            x: x + around,
-            width: text,
-        },
+    let width = around + song.min(px(360)).min(room);
+    Some(Slot {
+        x: ((bar - width) / 2).clamp(from, to - width),
+        width,
     })
 }
 
@@ -484,10 +451,7 @@ mod tests {
     fn assert_valid(widths: Widths, dpi: i32) {
         let slots = arrange(widths, dpi);
         let mut order: Vec<Slot> = slots.app.into_iter().collect();
-        if let Some(music) = slots.music {
-            order.extend(music.buttons);
-            order.push(music.text);
-        }
+        order.extend(slots.song);
         order.extend([slots.cpu, slots.memory, slots.clock].into_iter().flatten());
         for pair in order.windows(2) {
             let end = pair[0].x + pair[0].width;
@@ -518,7 +482,7 @@ mod tests {
                         let slots = arrange(shown, dpi);
                         assert_eq!(slots.cpu.is_some(), parts.shows(Part::Cpu));
                         assert_eq!(slots.clock.is_some(), parts.shows(Part::Clock));
-                        assert!(slots.music.is_none() || parts.shows(Part::Music));
+                        assert!(slots.song.is_none() || parts.shows(Part::Music));
                     }
                 }
             }
@@ -537,11 +501,18 @@ mod tests {
     }
 
     #[test]
-    fn music_is_centered_when_there_is_room_and_only_shown_with_a_song() {
-        let music = arrange(widths(2560, 100, Some(200)), 96).music.unwrap();
-        let end = music.text.x + music.text.width;
-        assert!((music.buttons[0].x + end - 2560).abs() <= 1);
-        assert_eq!(arrange(widths(2560, 100, None), 96).music, None);
+    fn the_song_is_centered_and_stays_between_its_neighbors() {
+        for dpi in [96, 120, 192] {
+            for song in [80, 4000] {
+                let slots = arrange(widths(2560, 100, Some(song)), dpi);
+                let capsule = slots.song.unwrap();
+                assert!((2 * capsule.x + capsule.width - 2560).abs() <= 1);
+                let app = slots.app.unwrap();
+                assert!(capsule.x >= app.x + app.width);
+                assert!(capsule.x + capsule.width <= slots.cpu.unwrap().x);
+            }
+        }
+        assert_eq!(arrange(widths(2560, 100, None), 96).song, None);
     }
 
     #[test]
@@ -553,16 +524,5 @@ mod tests {
             assert!(date.contains(&2559) && date.contains(&slots.clock.unwrap().x));
             assert!(date.start >= memory.x + memory.width);
         }
-    }
-
-    #[test]
-    fn clicks_hit_the_button_that_is_drawn_there() {
-        let music = arrange(widths(2560, 100, Some(200)), 120).music.unwrap();
-        for (button, slot) in Button::ALL.into_iter().zip(music.buttons) {
-            assert_eq!(music.button_at(slot.x), Some(button));
-            assert_eq!(music.button_at(slot.x + slot.width - 1), Some(button));
-        }
-        assert_eq!(music.button_at(music.buttons[0].x - 1), None);
-        assert_eq!(music.button_at(music.text.x), None);
     }
 }

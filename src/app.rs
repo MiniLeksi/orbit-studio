@@ -16,10 +16,12 @@ use crate::card_window::{self, Event};
 use crate::clock;
 use crate::dock_hover::DockHover;
 use crate::icon_meter::IconMeter;
+use crate::island_panel::Island;
 use crate::layout::{self, Layout};
 use crate::make_room::MakeRoom;
 use crate::media::{self, Media, Playing};
 use crate::menu::{self, CardCommand, Command, State};
+use crate::music_card;
 use crate::opacity_slider;
 use crate::parts::Part;
 use crate::recovery;
@@ -40,6 +42,8 @@ const ICONS_MEASURED: u32 = WM_APP + 4;
 const SAFETY_TIMER: usize = 1;
 const SETTLED_TIMER: usize = 2;
 const CLOCK_TIMER: usize = 3;
+/// Draws the music panel while it is open.
+const ISLAND_TIMER: usize = 4;
 /// Slide steps come about 15 ms apart; a longer pause means the slide is over.
 const SETTLED_AFTER_MS: u32 = 50;
 /// Catches the few changes Windows sends no event for, and paces the CPU and memory readings.
@@ -79,6 +83,7 @@ struct App {
     top_bar: TopBar,
     make_room: MakeRoom,
     widgets: Widgets,
+    island: Island,
     /// Runs only while something shows the music.
     media: Option<Media>,
     tray_icon: TrayIcon,
@@ -123,6 +128,7 @@ impl App {
             top_bar: TopBar::create(window)?,
             make_room: MakeRoom::default(),
             widgets: Widgets::new(window),
+            island: Island::create(window)?,
             media: None,
             settings,
             settings_file,
@@ -265,8 +271,12 @@ impl App {
     }
 
     fn follow_media(&mut self) {
-        let cover_side = self.widgets.cover_side();
-        if cover_side.is_none() && !self.settings.parts.shows(Part::Music) {
+        let parts = self.settings.parts;
+        let has_panel = parts.shows(Part::TopBar) && parts.shows(Part::Music);
+        // The panel under the bar shows the cover in the same size as the card.
+        let panel = has_panel.then(|| music_card::cover_side(self.top_bar.dpi()));
+        let cover_side = self.widgets.cover_side().max(panel);
+        if cover_side.is_none() && !parts.shows(Part::Music) {
             self.media = None;
             return;
         }
@@ -280,13 +290,43 @@ impl App {
         self.media.as_ref().map(Media::playing).unwrap_or_default()
     }
 
-    fn click(&self, click: Option<top_bar::Click>) {
+    fn click(&mut self, click: Option<top_bar::Click>) {
         match click {
-            Some(top_bar::Click::Music(button)) => self.press(Some(button)),
+            Some(top_bar::Click::Song) => self.toggle_island(),
             Some(top_bar::Click::Calendar) => {
                 calendar::open(self.top_bar.under_date(), self.top_bar.dpi());
             }
             None => {}
+        }
+    }
+
+    fn toggle_island(&mut self) {
+        if let (Some(capsule), Some(bar)) = (self.top_bar.song_area(), self.top_bar.reserved_area())
+        {
+            self.island.toggle(capsule, bar.bottom);
+            self.tick_island();
+        }
+    }
+
+    /// Draws the music panel and sets the time for the next look at it.
+    fn tick_island(&mut self) {
+        let was_open = self.island.is_open();
+        let playing = self.playing();
+        let next = self
+            .island
+            .tick(&playing, self.settings.look, self.top_bar.dpi());
+        let window = Some(MAIN_WINDOW.get());
+        unsafe {
+            match next {
+                Some(pause) => {
+                    SetTimer(window, ISLAND_TIMER, pause.as_millis() as u32, None);
+                }
+                None => _ = KillTimer(window, ISLAND_TIMER),
+            }
+        }
+        // The capsule is highlighted while the panel is open.
+        if was_open != self.island.is_open() {
+            self.show_top_bar();
         }
     }
 
@@ -311,10 +351,16 @@ impl App {
         self.follow_media();
         let parts = self.settings.parts;
         if !parts.shows(Part::TopBar) {
+            self.island.hide();
             self.top_bar.release();
         } else if self.dock == DockState::Covered {
+            self.island.hide();
             self.top_bar.hide();
         } else {
+            if !parts.shows(Part::Music) {
+                self.island.hide();
+            }
+            self.top_bar.set_panel_open(self.island.is_open());
             // A failed paint is retried with the next change, or by the safety timer.
             let song = self.playing().song;
             _ = self.top_bar.show(self.settings.look, parts, song);
@@ -643,6 +689,21 @@ fn open_menu(window: HWND) {
     with_app(|app| app.apply(settings));
 }
 
+/// Handles `message` if it comes from the music panel.
+fn with_island(message: card_window::Message) -> bool {
+    let mut is_from_it = false;
+    with_app(|app| {
+        is_from_it = message.card == app.island.window();
+        if is_from_it {
+            let playing = app.playing();
+            let pressed = app.island.handle(message, &playing, app.top_bar.dpi());
+            app.press(pressed);
+            app.tick_island();
+        }
+    });
+    is_from_it
+}
+
 unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     thread_local! {
         static TASKBAR_CREATED: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
@@ -662,6 +723,9 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         WM_TIMER if w.0 == SETTLED_TIMER => {
             unsafe { _ = KillTimer(Some(h), SETTLED_TIMER) };
             request(&SYNC_PENDING, SYNC);
+        }
+        WM_TIMER if w.0 == ISLAND_TIMER => {
+            with_app(App::tick_island);
         }
         WM_TIMER if w.0 == CLOCK_TIMER => {
             with_app(App::show_top_bar);
@@ -701,6 +765,7 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             });
         }
         card_window::MESSAGE => match card_window::Message::unpack(w, l) {
+            Some(message) if with_island(message) => {}
             Some(message) if message.event == Event::Menu => open_card_menu(h, message.card),
             Some(message) => {
                 with_app(|app| {

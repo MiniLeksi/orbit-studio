@@ -4,7 +4,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::{
@@ -47,6 +47,28 @@ pub struct Playing {
     pub song: Option<Song>,
     /// Only while covers are asked for.
     pub cover: Option<Arc<Cover>>,
+    /// `None` when the app doesn't say how long the song is.
+    pub timeline: Option<Timeline>,
+}
+
+/// How far the song was when the app last said so.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Timeline {
+    pub position: Duration,
+    pub length: Duration,
+    pub measured: Instant,
+}
+
+impl Timeline {
+    /// Apps report only now and then; in between a playing song is counted on by the clock.
+    pub fn at(&self, now: Instant, is_playing: bool) -> Duration {
+        let since = if is_playing {
+            now.saturating_duration_since(self.measured)
+        } else {
+            Duration::ZERO
+        };
+        (self.position + since).min(self.length)
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -102,6 +124,8 @@ enum Signal {
     Sessions,
     /// Another song, or play and pause.
     Song,
+    /// The app said how far the song is.
+    Time,
     Press(Button),
     /// How large covers have to be, or `None` for no covers.
     CoverSide(Option<i32>),
@@ -175,7 +199,7 @@ impl Listener {
             if self.listen(waiting, &mut side).is_ok() {
                 return;
             }
-            self.publish(None, None);
+            self.publish(None, None, None);
             std::thread::sleep(RETRY_AFTER);
         }
     }
@@ -199,12 +223,27 @@ impl Listener {
         // Unlike the song, the cover is only read again after a change: it can be large.
         let mut is_cover_due = true;
         let mut cover: Option<Arc<Cover>> = None;
+        // A paused app's report is old by the time it plays again, so counting starts here.
+        let mut resumed: Option<Instant> = None;
+        let mut was_playing = false;
         loop {
             let current = choose(&manager, &sessions);
             // An app that closes mid-question has no song; its Sessions signal follows.
             let read = current.as_ref().and_then(|s| read_song(s).ok().flatten());
             let (song, thumbnail) = read.unzip();
-            self.publish(song, cover.clone());
+            let is_playing = song.as_ref().is_some_and(|song| song.is_playing);
+            if is_playing && !was_playing {
+                resumed = Some(Instant::now());
+            }
+            was_playing = is_playing;
+            let timeline = current
+                .as_ref()
+                .and_then(|s| read_timeline(s).ok().flatten());
+            let timeline = timeline.map(|mut timeline| {
+                timeline.measured = resumed.map_or(timeline.measured, |r| timeline.measured.max(r));
+                timeline
+            });
+            self.publish(song, cover.clone(), timeline);
             if is_cover_due {
                 let known = cover.take();
                 cover = side
@@ -223,12 +262,16 @@ impl Listener {
                 }
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
             };
-            patience = SETTLED_AFTER;
-            is_cover_due = true;
-            for signal in std::iter::once(first).chain(waiting.try_iter()) {
+            let signals: Vec<Signal> = std::iter::once(first).chain(waiting.try_iter()).collect();
+            // A new position alone changes neither the song nor its cover.
+            is_cover_due = signals.iter().any(|s| !matches!(s, Signal::Time));
+            if is_cover_due {
+                patience = SETTLED_AFTER;
+            }
+            for signal in signals {
                 match signal {
                     Signal::Sessions => sessions = self.watch_sessions(&manager)?,
-                    Signal::Song => {}
+                    Signal::Song | Signal::Time => {}
                     Signal::CoverSide(wanted) => *side = wanted,
                     Signal::Stop => return Ok(()),
                     Signal::Press(button) => {
@@ -249,10 +292,16 @@ impl Listener {
             .collect())
     }
 
-    fn publish(&self, song: Option<Song>, cover: Option<Arc<Cover>>) {
+    /// A new position is stored without a message: what shows it looks by itself.
+    fn publish(&self, song: Option<Song>, cover: Option<Arc<Cover>>, timeline: Option<Timeline>) {
         let mut shared = self.playing.lock().unwrap_or_else(PoisonError::into_inner);
+        shared.timeline = timeline;
         if shared.song != song {
-            *shared = Playing { song, cover };
+            *shared = Playing {
+                song,
+                cover,
+                timeline,
+            };
             self.announce();
         }
     }
@@ -278,6 +327,7 @@ struct Watched {
     session: Session,
     song_event: Option<i64>,
     playback_event: Option<i64>,
+    time_event: Option<i64>,
 }
 
 impl Watched {
@@ -293,10 +343,16 @@ impl Watched {
             _ = on_playback.send(Signal::Song);
             Ok(())
         }));
+        let on_time = signals.clone();
+        let time_event = session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
+            _ = on_time.send(Signal::Time);
+            Ok(())
+        }));
         Self {
             session,
             song_event: song_event.ok(),
             playback_event: playback_event.ok(),
+            time_event: time_event.ok(),
         }
     }
 }
@@ -308,6 +364,9 @@ impl Drop for Watched {
         }
         if let Some(token) = self.playback_event {
             _ = self.session.RemovePlaybackInfoChanged(token);
+        }
+        if let Some(token) = self.time_event {
+            _ = self.session.RemoveTimelinePropertiesChanged(token);
         }
     }
 }
@@ -354,6 +413,34 @@ fn read_song(session: &Session) -> Result<Option<(Song, Option<IRandomAccessStre
         can_skip: controls.IsNextEnabled()?,
     };
     Ok(Some((song, properties.Thumbnail().ok())))
+}
+
+/// Windows counts time in tenths of a microsecond, its dates from the year 1601.
+const TICKS_PER_SECOND: i64 = 10_000_000;
+const UNIX_EPOCH_IN_TICKS: i64 = 11_644_473_600 * TICKS_PER_SECOND;
+
+fn ticks(value: i64) -> Duration {
+    Duration::from_nanos(value.max(0) as u64 * 100)
+}
+
+fn read_timeline(session: &Session) -> Result<Option<Timeline>> {
+    let timeline = session.GetTimelineProperties()?;
+    let start = timeline.StartTime()?.duration;
+    let length = ticks(timeline.EndTime()?.duration - start);
+    if length.is_zero() {
+        return Ok(None);
+    }
+    let since_1970 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let now = UNIX_EPOCH_IN_TICKS + (since_1970.as_nanos() / 100) as i64;
+    let age = ticks(now - timeline.LastUpdatedTime()?.universal_time);
+    let read = Instant::now();
+    Ok(Some(Timeline {
+        position: ticks(timeline.Position()?.duration - start).min(length),
+        length,
+        measured: read.checked_sub(age).unwrap_or(read),
+    }))
 }
 
 /// Gives `known` back if it is still the right one.
@@ -411,5 +498,20 @@ mod tests {
         assert!(song.allows(Button::PlayPause) && song.allows(Button::Next));
         song.artist.clear();
         assert_eq!(song.text(), "Title");
+    }
+
+    #[test]
+    fn a_playing_song_is_counted_on_and_stays_within_its_length() {
+        let measured = Instant::now();
+        let timeline = Timeline {
+            position: Duration::from_secs(60),
+            length: Duration::from_secs(180),
+            measured,
+        };
+        let later = measured + Duration::from_secs(5);
+        assert_eq!(timeline.at(later, true), Duration::from_secs(65));
+        assert_eq!(timeline.at(later, false), Duration::from_secs(60));
+        let much_later = measured + Duration::from_secs(600);
+        assert_eq!(timeline.at(much_later, true), timeline.length);
     }
 }

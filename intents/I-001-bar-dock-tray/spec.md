@@ -16,7 +16,7 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - **R-7:** When a window is maximized and "Keep the dock visible" is set, the dock and tray pill shall keep their pill shape and windows shall stop above them.
 - **R-8:** When the R-6/R-7 setting changes, it shall apply immediately and be remembered.
 - **R-9:** The user shall be able to choose transparent, opaque, blur or acrylic, a palette or custom color, recent colors and opacity.
-- **R-10:** When media is playing in an app that reports it to Windows, the top bar shall show the song with previous, play/pause and next; otherwise it shall hide the music area.
+- **R-10:** When media is playing in an app that reports it to Windows, the top bar shall show the song with previous, play/pause and next; otherwise it shall hide the music area. The buttons later moved to the panel of [I-004](../I-004-music-island/spec.md).
 - **R-11:** The tray menu shall offer an on/off switch for each part, the R-6/R-7 setting, the styles, "Start with Windows" and Exit.
 - **R-12:** When the program exits, it shall restore the normal taskbar. After a crash, reopening the program or restarting Explorer shall do the same.
 - **R-13:** When a normal window with a title bar lies under the top bar, it shall move below it, unless the user is dragging it. (Added in the full-day trial.)
