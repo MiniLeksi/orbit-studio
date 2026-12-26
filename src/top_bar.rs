@@ -1,6 +1,8 @@
 //! The bar along the top of the screen. It reserves its space the way the taskbar does, so
 //! maximized windows start below it.
 
+use std::ops::Range;
+
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -23,19 +25,29 @@ pub const MESSAGE: u32 = WM_APP + 6;
 const HEIGHT: i32 = 28;
 const FONT_SIZE: i32 = 12;
 const SYMBOL_SIZE: i32 = 11;
+/// Room around the date that reacts to the mouse too.
+const DATE_PADDING: i32 = 8;
 
 #[derive(Clone, PartialEq, Debug)]
 struct Content {
     /// Like the other texts: `None` when switched off.
     app: Option<String>,
     song: Option<Song>,
-    /// The button under the mouse.
-    hovered: Option<Button>,
+    /// What a click would do where the mouse is.
+    hovered: Option<Click>,
     /// Empty until the first measurement, but the room is already kept.
     cpu: Option<String>,
     memory: Option<String>,
     clock: Option<String>,
     ground: Ground,
+}
+
+/// What a click in the bar asks for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Click {
+    Music(Button),
+    /// The date and clock.
+    Calendar,
 }
 
 /// What the painted background depends on. It rarely changes, unlike the text.
@@ -51,9 +63,11 @@ pub struct TopBar {
     surface: Surface,
     active_app: ActiveApp,
     clock: Clock,
-    hovered: Option<Button>,
+    hovered: Option<Click>,
     /// Where the music was drawn last, to know what a click hits.
     music: Option<MusicSlots>,
+    /// The columns where a click opens the calendar, as drawn last.
+    calendar: Option<Range<i32>>,
     load_meter: LoadMeter,
     load: Option<Load>,
     is_reserved: bool,
@@ -71,6 +85,7 @@ impl TopBar {
             clock: Clock::new(),
             hovered: None,
             music: None,
+            calendar: None,
             load_meter: LoadMeter::new(),
             load: None,
             is_reserved: false,
@@ -149,14 +164,25 @@ impl TopBar {
         self.surface.hide();
     }
 
-    /// Reacts to the mouse; `x` counts from the left end of the bar. Returns a button that was
-    /// clicked.
-    pub fn mouse(&mut self, message: u32, x: i32) -> Option<Button> {
+    /// Reacts to the mouse; `x` counts from the left end of the bar. Returns what was clicked.
+    pub fn mouse(&mut self, message: u32, x: i32) -> Option<Click> {
         let hit = self.music.and_then(|music| music.button_at(x));
         let song = self.drawn.as_ref().and_then(|d| d.song.as_ref());
-        let usable = hit.filter(|b| song.is_some_and(|s| s.allows(*b)));
+        let button = hit.filter(|b| song.is_some_and(|s| s.allows(*b)));
+        let is_on_date = self.calendar.as_ref().is_some_and(|c| c.contains(&x));
+        let usable = button
+            .map(Click::Music)
+            .or(is_on_date.then_some(Click::Calendar));
         self.hovered = usable.filter(|_| message != WM_MOUSELEAVE);
         usable.filter(|_| message == WM_LBUTTONUP)
+    }
+
+    /// Where something opened from the date belongs: under the right end of the bar.
+    pub fn under_date(&self) -> POINT {
+        POINT {
+            x: self.area.right,
+            y: self.area.bottom,
+        }
     }
 
     /// Needs a steady rhythm: over a very short time the processor looks either idle or full.
@@ -221,6 +247,19 @@ impl TopBar {
         };
         let slots = arrange(widths, dpi);
         let color = look.color.contrast();
+        self.calendar = slots.clock.map(|slot| around_date(slot, canvas.width, dpi));
+        if content.hovered == Some(Click::Calendar)
+            && let Some(slot) = slots.clock
+        {
+            let px = |v: i32| v * dpi / 96;
+            let area = Pill {
+                left: slot.x - px(DATE_PADDING),
+                top: px(3),
+                right: slot.x + slot.width + px(DATE_PADDING),
+                bottom: canvas.height - px(3),
+            };
+            canvas.highlight(&area, px(5), color, 20);
+        }
         for (text, font, slot) in [
             (&content.app, &bold, slots.app),
             (&content.cpu, &normal, slots.cpu),
@@ -282,7 +321,7 @@ fn draw_buttons(
     let symbols = Font::symbols(px(SYMBOL_SIZE));
     let color = look.color.contrast();
     for (button, slot) in Button::ALL.into_iter().zip(music.buttons) {
-        if content.hovered == Some(button) {
+        if content.hovered == Some(Click::Music(button)) {
             let area = Pill {
                 left: slot.x,
                 top: px(3),
@@ -353,6 +392,11 @@ impl MusicSlots {
         let index = self.buttons.iter().position(hit)?;
         Some(Button::ALL[index])
     }
+}
+
+/// Up to the very end of the bar, so that a click in the corner of the screen counts.
+fn around_date(date: Slot, bar: i32, dpi: i32) -> Range<i32> {
+    date.x - DATE_PADDING * dpi / 96..bar
 }
 
 /// CPU, memory and clock line up from the right. The music sits in the middle of the screen, or
@@ -498,6 +542,17 @@ mod tests {
         let end = music.text.x + music.text.width;
         assert!((music.buttons[0].x + end - 2560).abs() <= 1);
         assert_eq!(arrange(widths(2560, 100, None), 96).music, None);
+    }
+
+    #[test]
+    fn the_date_reacts_up_to_the_corner_and_not_over_its_neighbor() {
+        for dpi in [96, 120, 192] {
+            let slots = arrange(widths(2560, 100, Some(200)), dpi);
+            let date = around_date(slots.clock.unwrap(), 2560, dpi);
+            let memory = slots.memory.unwrap();
+            assert!(date.contains(&2559) && date.contains(&slots.clock.unwrap().x));
+            assert!(date.start >= memory.x + memory.width);
+        }
     }
 
     #[test]

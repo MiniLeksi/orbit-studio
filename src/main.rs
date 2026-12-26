@@ -4,6 +4,7 @@ mod accent;
 mod active_app;
 mod app;
 mod backdrop;
+mod calendar;
 mod canvas;
 mod card_window;
 mod clock;

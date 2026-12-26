@@ -11,6 +11,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, Result, w};
 
 use crate::backdrop::Backdrop;
+use crate::calendar;
 use crate::card_window::{self, Event};
 use crate::clock;
 use crate::dock_hover::DockHover;
@@ -277,6 +278,14 @@ impl App {
 
     fn playing(&self) -> Playing {
         self.media.as_ref().map(Media::playing).unwrap_or_default()
+    }
+
+    fn click(&self, click: Option<top_bar::Click>) {
+        match click {
+            Some(top_bar::Click::Music(button)) => self.press(Some(button)),
+            Some(top_bar::Click::Calendar) => calendar::open(self.top_bar.under_date()),
+            None => {}
+        }
     }
 
     fn press(&self, button: Option<media::Button>) {
@@ -684,8 +693,8 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             // The low half of LPARAM is the horizontal position, which can be negative.
             let x = i32::from(l.0 as i16);
             with_app(|app| {
-                let pressed = app.top_bar.mouse(w.0 as u32, x);
-                app.press(pressed);
+                let clicked = app.top_bar.mouse(w.0 as u32, x);
+                app.click(clicked);
                 app.show_top_bar();
             });
         }

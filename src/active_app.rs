@@ -84,7 +84,7 @@ fn title(h: HWND) -> Option<String> {
     (length > 0).then(|| String::from_utf16_lossy(&text[..length]))
 }
 
-fn program_path(process: u32) -> Option<String> {
+pub fn program_path(process: u32) -> Option<String> {
     let mut path = [0u16; 1024];
     let mut length = path.len() as u32;
     unsafe {
