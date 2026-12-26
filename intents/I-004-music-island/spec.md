@@ -28,5 +28,8 @@ Tried with the real mouse on 2026-12-26, with a playing app: the panel opens fro
 ## Flagged concerns
 - How far a song is comes from the playing app and is updated only now and then; in between it is counted on by the clock. Some apps report nothing, and then the line is left out. The owner's player was seen to report position and length, refreshed every few seconds.
 
+## Decisions
+- The cover is shown as the app sends it, including any logo in the picture: trimming it would depend on one app keeping its layout.
+
 ## Open questions carried from intent.md
 None. The progress line stays (R-4).
