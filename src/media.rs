@@ -1,9 +1,13 @@
 //! What is playing, from every app that reports its music to Windows. Asking an app can take a
 //! while, so all of it happens on its own thread.
+//!
+//! A session's playback state and timeline are read inside its own change events, never whenever
+//! it suits us: Windows can otherwise free the same memory twice and end the program. See
+//! `docs/how-to/troubleshooting/media.md`.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Foundation::TypedEventHandler;
@@ -16,7 +20,7 @@ use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
-use windows::core::{Error, Result};
+use windows::core::{Error, HSTRING, Ref, Result};
 
 use crate::canvas::Canvas;
 use crate::picture;
@@ -25,7 +29,7 @@ use crate::picture;
 pub const MESSAGE: u32 = WM_APP + 7;
 /// Right after signing in the service may not run yet.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
-/// Once in a while the state right after a change is still the old one, with no further event.
+/// Once in a while the song right after a change is still the old one, with no further event.
 /// So it is read again shortly after each change, and now and then in between.
 const SETTLED_AFTER: Duration = Duration::from_millis(300);
 const RECHECK_AFTER: Duration = Duration::from_secs(5);
@@ -218,7 +222,7 @@ impl Listener {
             Ok(())
         }))?;
 
-        let mut sessions = self.watch_sessions(&manager)?;
+        let mut sessions = self.watch_sessions(&manager, Vec::new())?;
         let mut patience = SETTLED_AFTER;
         // Unlike the song, the cover is only read again after a change: it can be large.
         let mut is_cover_due = true;
@@ -227,18 +231,21 @@ impl Listener {
         let mut resumed: Option<Instant> = None;
         let mut was_playing = false;
         loop {
-            let current = choose(&manager, &sessions);
+            for watched in &mut sessions {
+                watched.ask_if_silent();
+            }
+            let current = choose(&manager, &sessions).map(|w| (w.session.clone(), w.told()));
             // An app that closes mid-question has no song; its Sessions signal follows.
-            let read = current.as_ref().and_then(|s| read_song(s).ok().flatten());
+            let read = current
+                .as_ref()
+                .and_then(|(session, told)| read_song(session, told.playback?).ok().flatten());
             let (song, thumbnail) = read.unzip();
             let is_playing = song.as_ref().is_some_and(|song| song.is_playing);
             if is_playing && !was_playing {
                 resumed = Some(Instant::now());
             }
             was_playing = is_playing;
-            let timeline = current
-                .as_ref()
-                .and_then(|s| read_timeline(s).ok().flatten());
+            let timeline = current.as_ref().and_then(|(_, told)| told.timeline);
             let timeline = timeline.map(|mut timeline| {
                 timeline.measured = resumed.map_or(timeline.measured, |r| timeline.measured.max(r));
                 timeline
@@ -270,14 +277,16 @@ impl Listener {
             }
             for signal in signals {
                 match signal {
-                    Signal::Sessions => sessions = self.watch_sessions(&manager)?,
+                    Signal::Sessions => {
+                        sessions = self.watch_sessions(&manager, std::mem::take(&mut sessions))?;
+                    }
                     Signal::Song | Signal::Time => {}
                     Signal::CoverSide(wanted) => *side = wanted,
                     Signal::Stop => return Ok(()),
                     Signal::Press(button) => {
-                        if let Some(session) = &current {
+                        if let Some((session, told)) = &current {
                             // The app may refuse; the bar keeps showing what really plays.
-                            _ = press(session, button);
+                            _ = press(session, button, told.is_playing());
                         }
                     }
                 }
@@ -285,10 +294,16 @@ impl Listener {
         }
     }
 
-    fn watch_sessions(&self, manager: &Manager) -> Result<Vec<Watched>> {
+    /// Sessions in `known` that are still there stay as they are, with what they told.
+    fn watch_sessions(&self, manager: &Manager, mut known: Vec<Watched>) -> Result<Vec<Watched>> {
         let sessions = manager.GetSessions()?.into_iter();
         Ok(sessions
-            .map(|session| Watched::new(session, &self.signals))
+            .map(
+                |session| match known.iter().position(|w| w.session == session) {
+                    Some(at) => known.swap_remove(at),
+                    None => Watched::new(session, &self.signals),
+                },
+            )
             .collect())
     }
 
@@ -322,9 +337,38 @@ impl Listener {
     }
 }
 
-/// A session that signals its changes until dropped.
+#[derive(Clone, Copy)]
+struct Playback {
+    status: Status,
+    can_go_back: bool,
+    can_skip: bool,
+}
+
+/// What a session last said about itself.
+#[derive(Clone, Copy, Default)]
+struct Told {
+    playback: Option<Playback>,
+    timeline: Option<Timeline>,
+}
+
+impl Told {
+    fn is_playing(&self) -> bool {
+        self.playback.is_some_and(|p| p.status == Status::Playing)
+    }
+}
+
+fn lock(told: &Mutex<Told>) -> MutexGuard<'_, Told> {
+    told.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A session that signals its changes and notes what it says, until dropped.
 struct Watched {
     session: Session,
+    /// The app it belongs to.
+    app: HSTRING,
+    told: Arc<Mutex<Told>>,
+    /// `None` once it was asked.
+    silent_since: Option<Instant>,
     song_event: Option<i64>,
     playback_event: Option<i64>,
     time_event: Option<i64>,
@@ -333,26 +377,66 @@ struct Watched {
 impl Watched {
     /// A session that just closed can't be watched and needs no watching.
     fn new(session: Session, signals: &Sender<Signal>) -> Self {
+        let told = Arc::new(Mutex::new(Told::default()));
         let on_song = signals.clone();
         let song_event = session.MediaPropertiesChanged(&TypedEventHandler::new(move |_, _| {
             _ = on_song.send(Signal::Song);
             Ok(())
         }));
-        let on_playback = signals.clone();
-        let playback_event = session.PlaybackInfoChanged(&TypedEventHandler::new(move |_, _| {
-            _ = on_playback.send(Signal::Song);
-            Ok(())
-        }));
-        let on_time = signals.clone();
-        let time_event = session.TimelinePropertiesChanged(&TypedEventHandler::new(move |_, _| {
-            _ = on_time.send(Signal::Time);
-            Ok(())
-        }));
+        let (on_playback, notes) = (signals.clone(), told.clone());
+        let playback_event =
+            session.PlaybackInfoChanged(&TypedEventHandler::new(move |sender: Ref<Session>, _| {
+                if let Some(Ok(playback)) = sender.as_ref().map(read_playback) {
+                    lock(&notes).playback = Some(playback);
+                }
+                _ = on_playback.send(Signal::Song);
+                Ok(())
+            }));
+        let (on_time, notes) = (signals.clone(), told.clone());
+        let time_event = session.TimelinePropertiesChanged(&TypedEventHandler::new(
+            move |sender: Ref<Session>, _| {
+                if let Some(Ok(timeline)) = sender.as_ref().map(read_timeline) {
+                    lock(&notes).timeline = timeline;
+                }
+                _ = on_time.send(Signal::Time);
+                Ok(())
+            },
+        ));
         Self {
+            app: session.SourceAppUserModelId().unwrap_or_default(),
             session,
+            told,
+            silent_since: Some(Instant::now()),
             song_event: song_event.ok(),
             playback_event: playback_event.ok(),
             time_event: time_event.ok(),
+        }
+    }
+
+    fn told(&self) -> Told {
+        *lock(&self.told)
+    }
+
+    /// A paused app may send no events for hours, so what it never told is asked for, once.
+    /// This is the one unprotected read. It waits out the burst of changes of a starting app.
+    fn ask_if_silent(&mut self) {
+        if self
+            .silent_since
+            .is_none_or(|t| t.elapsed() < SETTLED_AFTER)
+        {
+            return;
+        }
+        self.silent_since = None;
+        let told = self.told();
+        if told.playback.is_none() {
+            let playback = read_playback(&self.session).ok();
+            let mut told = lock(&self.told);
+            told.playback = told.playback.or(playback);
+        }
+        if told.timeline.is_none() {
+            let timeline = read_timeline(&self.session).ok().flatten();
+            let mut told = lock(&self.told);
+            told.timeline = told.timeline.or(timeline);
         }
     }
 }
@@ -371,35 +455,48 @@ impl Drop for Watched {
     }
 }
 
-/// Something that plays wins over what Windows considers current, which may be paused.
-fn choose(manager: &Manager, sessions: &[Watched]) -> Option<Session> {
-    let playing = sessions
+/// Windows' current session comes as an object of its own, so it is known by its app.
+fn choose<'a>(manager: &Manager, sessions: &'a [Watched]) -> Option<&'a Watched> {
+    let current = manager
+        .GetCurrentSession()
+        .and_then(|session| session.SourceAppUserModelId())
+        .ok();
+    let states: Vec<(bool, bool)> = sessions
         .iter()
-        .map(|w| &w.session)
-        .find(|s| is_playing(s))
-        .cloned();
-    let current = manager.GetCurrentSession().ok();
-    match current {
-        Some(current) if is_playing(&current) => Some(current),
-        current => playing.or(current),
-    }
+        .map(|w| (w.told().is_playing(), current.as_ref() == Some(&w.app)))
+        .collect();
+    preferred(&states).map(|at| &sessions[at])
 }
 
-fn status(session: &Session) -> Result<Status> {
-    session.GetPlaybackInfo()?.PlaybackStatus()
+/// Which session to show, from whether each is playing and is the current one. Something that
+/// plays wins over what Windows considers current, which may be paused.
+fn preferred(sessions: &[(bool, bool)]) -> Option<usize> {
+    let first = |wanted: fn(&(bool, bool)) -> bool| sessions.iter().position(wanted);
+    first(|&(plays, is_current)| plays && is_current)
+        .or_else(|| first(|&(plays, _)| plays))
+        .or_else(|| first(|&(_, is_current)| is_current))
 }
 
-fn is_playing(session: &Session) -> bool {
-    status(session) == Ok(Status::Playing)
+/// Only for a session's playback event, and `Watched::ask_if_silent`.
+fn read_playback(session: &Session) -> Result<Playback> {
+    let info = session.GetPlaybackInfo()?;
+    let controls = info.Controls()?;
+    Ok(Playback {
+        status: info.PlaybackStatus()?,
+        can_go_back: controls.IsPreviousEnabled()?,
+        can_skip: controls.IsNextEnabled()?,
+    })
 }
 
 /// The song, and where its cover can be read.
-fn read_song(session: &Session) -> Result<Option<(Song, Option<IRandomAccessStreamReference>)>> {
-    let status = status(session)?;
+fn read_song(
+    session: &Session,
+    playback: Playback,
+) -> Result<Option<(Song, Option<IRandomAccessStreamReference>)>> {
+    let status = playback.status;
     if !matches!(status, Status::Playing | Status::Paused | Status::Changing) {
         return Ok(None);
     }
-    let controls = session.GetPlaybackInfo()?.Controls()?;
     let properties = session.TryGetMediaPropertiesAsync()?.join()?;
     let title = properties.Title()?.to_string_lossy().trim().to_owned();
     if title.is_empty() {
@@ -409,8 +506,8 @@ fn read_song(session: &Session) -> Result<Option<(Song, Option<IRandomAccessStre
         title,
         artist: properties.Artist()?.to_string_lossy().trim().to_owned(),
         is_playing: status == Status::Playing,
-        can_go_back: controls.IsPreviousEnabled()?,
-        can_skip: controls.IsNextEnabled()?,
+        can_go_back: playback.can_go_back,
+        can_skip: playback.can_skip,
     };
     Ok(Some((song, properties.Thumbnail().ok())))
 }
@@ -423,6 +520,7 @@ fn ticks(value: i64) -> Duration {
     Duration::from_nanos(value.max(0) as u64 * 100)
 }
 
+/// Only for a session's timeline event, and `Watched::ask_if_silent`.
 fn read_timeline(session: &Session) -> Result<Option<Timeline>> {
     let timeline = session.GetTimelineProperties()?;
     let start = timeline.StartTime()?.duration;
@@ -470,11 +568,11 @@ fn read_cover(
     }
 }
 
-fn press(session: &Session, button: Button) -> Result<bool> {
+fn press(session: &Session, button: Button, is_playing: bool) -> Result<bool> {
     match button {
         Button::Previous => session.TrySkipPreviousAsync(),
         Button::Next => session.TrySkipNextAsync(),
-        Button::PlayPause if is_playing(session) => session.TryPauseAsync(),
+        Button::PlayPause if is_playing => session.TryPauseAsync(),
         Button::PlayPause => session.TryPlayAsync(),
     }?
     .join()
@@ -498,6 +596,16 @@ mod tests {
         assert!(song.allows(Button::PlayPause) && song.allows(Button::Next));
         song.artist.clear();
         assert_eq!(song.text(), "Title");
+    }
+
+    #[test]
+    fn a_playing_session_wins_over_a_paused_current_one() {
+        let (plays, current, idle) = ((true, false), (false, true), (false, false));
+        assert_eq!(preferred(&[idle, current, plays]), Some(2));
+        assert_eq!(preferred(&[plays, (true, true)]), Some(1));
+        assert_eq!(preferred(&[idle, current]), Some(1));
+        assert_eq!(preferred(&[idle, idle]), None);
+        assert_eq!(preferred(&[]), None);
     }
 
     #[test]

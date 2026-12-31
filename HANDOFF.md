@@ -15,6 +15,7 @@
 
 ## Open
 - Icon effect: a very faint difference in shade around the enlarged icon can show over a moving wallpaper.
+- Crash fix: watch for another crash; real music was read correctly, previous and next were not pressed.
 - Music panel: previous and next, a song change while it is open and a fullscreen app have not been tried live.
 - Icon effect: it stays off for a few seconds while a preview that was visited is still open.
 - Live tests: never start a second copy while one waits or runs ([testing](docs/how-to/troubleshooting/testing.md)).
@@ -29,4 +30,4 @@
 - Settings and files under `%LOCALAPPDATA%` look different from inside the Claude app than for the owner; never conclude the owner's settings from there.
 
 ## Stopped at
-2026-12-26: the cut-out box around the icons at the ends of the dock is fixed, also over a moving wallpaper, tested with the real mouse and installed ([troubleshooting](docs/how-to/troubleshooting/dock.md)).
+2026-12-31: the program crashed once after about five days, in Windows' media controls. Reproduced with a stand-in player, fixed, installed and tested against it ([music](docs/how-to/troubleshooting/media.md)). Offered, not decided: let Windows start the program again after a crash.

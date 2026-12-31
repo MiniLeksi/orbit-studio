@@ -21,6 +21,7 @@ Replaces the buttons of [I-001](../I-001-bar-dock-tray/spec.md) R-10 in the top 
 - **Panel:** our own window, drawn like the music card of [I-003](../I-003-desktop-widgets/spec.md), so corners are smooth and blur works. It grows from the capsule in about 0.2 seconds.
 - **Closing on a click elsewhere:** while the panel is open the mouse button is looked at many times a second; the panel never becomes the active window.
 - **Cover:** read by the existing listener while the Music part is on, so the panel opens with it.
+- **Playback state and progress:** read only inside the app's change events and remembered; asking at any other moment can crash the program ([music](../../docs/how-to/troubleshooting/media.md)). This covers the bar and the music card of [I-003](../I-003-desktop-widgets/spec.md) too.
 
 ## Results
 Tried with the real mouse on 2026-12-26, with a playing app: the panel opens from the capsule, pause and play work and the line stands still while paused, a second click, a click elsewhere and the calendar close it, a click on the panel does not, and the program in front keeps the keyboard. Memory 22 MB; 1.6% of one core while open. Looked at with the see-through and the blur style. Not tried live: previous and next, a song change while open, a fullscreen app.

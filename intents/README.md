@@ -20,3 +20,4 @@ across intents, one branch or worktree each, never across layers of the same int
 - 2026-12-23: more desktop widgets: calendar, big clock, PC statistics
 - 2026-12-23: color that matches the wallpaper
 - 2026-12-23: saved style presets
+- 2026-12-31: let Windows start the program again after a crash
