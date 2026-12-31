@@ -17,3 +17,4 @@ area (`<area>.md`), and each entry follows [../../_templates/troubleshooting.md]
 | The whole program vanishes after hours or days of running | [media](media.md) | active |
 | The icon at an end of the dock shows in a cut-out box | [dock](dock.md) | active |
 | A test copy shows no icon effect or does not start | [testing](testing.md) | active |
+| An empty strip stays at the top after the program has gone | [bar](bar.md) | active |

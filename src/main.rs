@@ -10,6 +10,7 @@ mod card_window;
 mod clock;
 mod dock_camera;
 mod dock_hover;
+mod guard;
 mod icon_meter;
 mod island;
 mod island_panel;
@@ -59,19 +60,26 @@ fn main() {
 }
 
 fn start() -> std::result::Result<(), String> {
-    let failed = |e: windows::core::Error| format!("Orbit Studio couldn't start. {e}");
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().is_some_and(|a| a == picture::PICK) {
-        let Some(path) = arguments.next() else {
-            return Ok(());
-        };
-        prepare().map_err(failed)?;
-        std::process::exit(i32::from(!picture::pick(path.as_ref())));
+    match arguments.next() {
+        Some(a) if a == picture::PICK => {
+            let Some(path) = arguments.next() else {
+                return Ok(());
+            };
+            prepare().map_err(failed)?;
+            std::process::exit(i32::from(!picture::pick(path.as_ref())));
+        }
+        Some(a) if a == guard::APP => {
+            guard::join(arguments);
+            let result = run_program();
+            // Also after a failed start: it was said out loud, and is not a crash.
+            guard::say_goodbye();
+            return result;
+        }
+        _ => {}
     }
-    // Held until the process ends.
-    let _instance =
-        unsafe { CreateMutexW(None, false, w!("OrbitStudioSingleInstance")) }.map_err(failed)?;
-    if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+    let (_instance, is_first) = hold_instance().map_err(failed)?;
+    if !is_first {
         return Err("Orbit Studio is already running. Look for its icon in the tray.".into());
     }
     if is_running("NiceTaskbar.exe").map_err(failed)? {
@@ -80,15 +88,38 @@ fn start() -> std::result::Result<(), String> {
                 .into(),
         );
     }
+    see_real_pixels().map_err(failed)?;
+    // Without a guard the program still works; only nobody cleans up after a crash.
+    guard::watch().or_else(|_| run_program())
+}
+
+fn run_program() -> std::result::Result<(), String> {
+    // Held by the program too, so no second copy starts if only the guard is ended.
+    let _instance = hold_instance().map_err(failed)?;
     prepare().map_err(failed)?;
     app::run().map_err(failed)
 }
 
-fn prepare() -> Result<()> {
+fn failed(problem: windows::core::Error) -> String {
+    format!("Orbit Studio couldn't start. {problem}")
+}
+
+/// The lock that says Orbit Studio runs, held until the process ends, and whether we made it.
+fn hold_instance() -> Result<(HANDLE, bool)> {
     unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)?;
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()
+        let lock = CreateMutexW(None, false, w!("OrbitStudioSingleInstance"))?;
+        Ok((lock, GetLastError() != ERROR_ALREADY_EXISTS))
     }
+}
+
+/// Without this Windows reports the taskbar in scaled, rounded positions.
+fn see_real_pixels() -> Result<()> {
+    unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }
+}
+
+fn prepare() -> Result<()> {
+    see_real_pixels()?;
+    unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok() }
 }
 
 fn is_running(program: &str) -> Result<bool> {

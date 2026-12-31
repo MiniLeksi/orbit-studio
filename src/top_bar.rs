@@ -62,6 +62,55 @@ struct Ground {
     dpi: i32,
 }
 
+fn appbar(owner: HWND, message: u32, area: RECT) -> (usize, RECT) {
+    let mut data = APPBARDATA {
+        cbSize: size_of::<APPBARDATA>() as u32,
+        hWnd: owner,
+        uCallbackMessage: MESSAGE,
+        uEdge: ABE_TOP,
+        rc: area,
+        ..Default::default()
+    };
+    let result = unsafe { SHAppBarMessage(message, &mut data) };
+    (result, data.rc)
+}
+
+/// Frees a strip left at the top by a program that ended without giving it back: claiming space
+/// and returning it makes Explorer look at every claim again.
+pub fn free_left_strip() {
+    // Explorer wants a window to hold the claim; an unseen one of a built-in kind will do.
+    let window = unsafe {
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW,
+            w!("STATIC"),
+            None,
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            None,
+            None,
+            None,
+            None,
+        )
+    };
+    let Ok(window) = window else { return };
+    if appbar(window, ABM_NEW, RECT::default()).0 != 0 {
+        let height = HEIGHT * unsafe { GetDpiForWindow(window) } as i32 / 96;
+        let wanted = RECT {
+            left: 0,
+            top: 0,
+            right: unsafe { GetSystemMetrics(SM_CXSCREEN) },
+            bottom: height,
+        };
+        let area = appbar(window, ABM_QUERYPOS, wanted).1;
+        appbar(window, ABM_SETPOS, area);
+        appbar(window, ABM_REMOVE, RECT::default());
+    }
+    unsafe { _ = DestroyWindow(window) };
+}
+
 pub struct TopBar {
     owner: HWND,
     surface: Surface,
@@ -154,16 +203,7 @@ impl TopBar {
     }
 
     fn appbar(&self, message: u32, area: RECT) -> (usize, RECT) {
-        let mut data = APPBARDATA {
-            cbSize: size_of::<APPBARDATA>() as u32,
-            hWnd: self.owner,
-            uCallbackMessage: MESSAGE,
-            uEdge: ABE_TOP,
-            rc: area,
-            ..Default::default()
-        };
-        let result = unsafe { SHAppBarMessage(message, &mut data) };
-        (result, data.rc)
+        appbar(self.owner, message, area)
     }
 
     pub fn hide(&mut self) {

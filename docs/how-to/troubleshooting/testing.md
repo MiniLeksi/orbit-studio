@@ -22,3 +22,23 @@ the message is closed. A copy started meanwhile only shows the same message.
 and count the processes before a test.
 
 **Rejected.** Suspecting the effect's window order: the installed version failed the same way.
+
+## A test that should crash the program leaves it running
+
+Status: active
+Verified: 2026-12-31 · Windows 10 19045
+
+**Symptom.** A live test of the guard reports that nothing was restored or restarted.
+
+**Confirm.** The program's process number is unchanged after the attempted crash.
+
+**Cause.** `DebugBreakProcess` does nothing to a process that isn't being debugged.
+
+**Fix.** Ending the program with `TerminateProcess` is a crash to the guard. For a real one, use a
+throwaway copy of the source that frees the same 100 kB block twice on a test message.
+
+**Applies when / doesn't apply when.** Tests of what happens after a crash.
+
+**Why it recurs, and prevention.** Check that the process ended before judging what followed.
+
+**Rejected.** A crash switch in the shipped program.

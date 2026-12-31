@@ -1,5 +1,7 @@
 //! The real Windows taskbar: finding its parts, moving them, and putting them back.
 
+use std::path::Path;
+
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::*;
@@ -9,7 +11,7 @@ use windows::core::{PCWSTR, Result, w};
 use crate::accent::{self, Accent};
 use crate::layout::{Layout, Measured};
 use crate::parts::{Part, Parts};
-use crate::recovery::Original;
+use crate::recovery::{self, Original};
 
 pub fn window_rect(h: HWND) -> RECT {
     let mut r = RECT::default();
@@ -191,6 +193,13 @@ impl Taskbar {
             appbar_state: appbar(ABM_GETSTATE, 0) as u32,
             clock_visible: is_visible(self.clock),
         }
+    }
+
+    /// Restores the taskbar and forgets that it was ever ours.
+    pub fn give_back(&self, original: Original, state_file: &Path) {
+        self.restore(original);
+        // If this fails the taskbar is restored once more, which is harmless.
+        _ = recovery::clear(state_file);
     }
 
     pub fn restore(&self, original: Original) {

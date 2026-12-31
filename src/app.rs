@@ -15,6 +15,7 @@ use crate::calendar;
 use crate::card_window::{self, Event};
 use crate::clock;
 use crate::dock_hover::DockHover;
+use crate::guard;
 use crate::icon_meter::IconMeter;
 use crate::island_panel::Island;
 use crate::layout::{self, Layout};
@@ -34,6 +35,8 @@ use crate::top_bar::{self, TopBar};
 use crate::tray_icon::{self, TrayIcon};
 use crate::widgets::{self, Widgets};
 
+/// The class of the hidden main window, by which the guard finds it.
+pub const WINDOW_CLASS: PCWSTR = w!("OrbitStudioMain");
 const SYNC: u32 = WM_APP + 2;
 /// Another window was opened, closed, maximized or brought to the front.
 const WINDOWS_CHANGED: u32 = WM_APP + 3;
@@ -174,9 +177,7 @@ impl App {
         self.backdrop.hide();
         self.taskbar_events = None;
         if let Some(taskbar) = self.taskbar.take().or_else(|| Taskbar::find().ok()) {
-            taskbar.restore(original.unwrap_or_default());
-            // If this fails the taskbar is restored once more, which is harmless.
-            _ = recovery::clear(&self.state_file);
+            taskbar.give_back(original.unwrap_or_default(), &self.state_file);
         }
         self.layout = None;
     }
@@ -486,6 +487,8 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         self.give_back_taskbar();
+        // Explorer keeps the strip of a program that has gone until another bar asks for space.
+        self.top_bar.release();
     }
 }
 
@@ -623,6 +626,7 @@ fn open_menu(window: HWND) {
         state.is_picking = app.widgets.is_picking();
         state.has_music_card = app.widgets.has_music();
     });
+    state.has_emergency_keys = guard::has_keys();
     let Some(mut settings) = settings else { return };
     // The menu and the dialog keep handling messages, so the app must not be borrowed here.
     let startup = Startup::for_this_program().ok();
@@ -801,6 +805,8 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
         WM_CLOSE => unsafe { PostQuitMessage(0) },
         WM_ENDSESSION if w.0 != 0 => {
             APP.with(|cell| cell.try_borrow_mut().ok().and_then(|mut app| app.take()));
+            // Windows ends the process next, without coming back to `main`.
+            guard::say_goodbye();
         }
         _ if m == TASKBAR_CREATED.with(|id| *id) => {
             with_app(App::explorer_restarted);
@@ -813,7 +819,7 @@ unsafe extern "system" fn procedure(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
 pub fn run() -> Result<()> {
     unsafe {
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let class = w!("OrbitStudioMain");
+        let class = WINDOW_CLASS;
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(procedure),
             hInstance: instance,

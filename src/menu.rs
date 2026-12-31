@@ -35,6 +35,8 @@ pub struct State {
     /// The dialog for choosing a picture is open.
     pub is_picking: bool,
     pub has_music_card: bool,
+    /// The keys that close the program also when it is frozen belong to us.
+    pub has_emergency_keys: bool,
 }
 
 /// What the menu of a desktop card offers.
@@ -193,8 +195,17 @@ impl Builder<Command> {
         let toggle = Command::SetStartWithWindows(!starts);
         self.switch(menu, "Start with Windows", toggle, starts)?;
         separator(menu)?;
-        self.item(menu, "Exit", Command::Exit)?;
+        self.item(menu, exit_label(state.has_emergency_keys), Command::Exit)?;
         Ok(menu)
+    }
+}
+
+/// The menu is where the keys are learned, so they are named beside what they do.
+fn exit_label(has_keys: bool) -> &'static str {
+    if has_keys {
+        "Exit\tCtrl+Alt+Shift+O"
+    } else {
+        "Exit"
     }
 }
 
@@ -331,4 +342,15 @@ pub fn pick_color(owner: HWND, settings: &Settings) -> Option<Color> {
     };
     let accepted = unsafe { ChooseColorW(&mut dialog) }.as_bool();
     accepted.then(|| Color::from_colorref(dialog.rgbResult.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_names_the_keys_only_when_they_are_ours() {
+        assert_eq!(exit_label(true), "Exit\tCtrl+Alt+Shift+O");
+        assert_eq!(exit_label(false), "Exit");
+    }
 }

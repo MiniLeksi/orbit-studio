@@ -50,7 +50,7 @@ The owner approved this design on 2026-12-23 and settled R-7 and the corner styl
 - The program runs from `%LOCALAPPDATA%\Programs\Orbit Studio`, copied there by `scripts/install.ps1`, so building a new version never touches the running copy.
 - "Start with Windows" uses the current user's Run list and counts as off when Task Manager turned it off.
 - The top bar reserves its space as a Windows "app bar", 28 pixels high at 100% scaling, and shares the dock's style, color and opacity.
-- After a crash the reserved strip at the top stays empty until the program starts again.
+- After a crash the guard of [I-005](../I-005-emergency-exit/spec.md) restores Windows, the strip at the top included.
 - Date words follow the display language of Windows; the time follows the user's regional format.
 - CPU and memory update every 2 seconds. CPU is the busy share of all cores together.
 - Music: an app that is playing wins; otherwise the app Windows considers current is shown, also while paused, so play can be pressed.
